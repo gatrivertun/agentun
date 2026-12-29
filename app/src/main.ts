@@ -190,7 +190,7 @@ async function initNotificationChannel(): Promise<void> {
       id: ALERT_CHANNEL_ID,
       name: '工作室提醒',
       description: 'AI 干活完成、等待审批与额度变化提醒',
-      importance: 5, // HIGH: pops heads-up banner + sound on Honor/Android!
+      importance: 4, // IMPORTANCE_HIGH: pops heads-up banner + sound on Honor/Android!
       visibility: 1,
       vibration: true,
     });
