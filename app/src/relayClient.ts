@@ -45,6 +45,21 @@ export class RelayClient {
     this.onConn = onConn;
     this.onConversations = onConversations;
     this.onTranscript = onTranscript;
+
+    // Auto-reconnect immediately whenever phone wakes up or switches Wi-Fi / 4G / 5G!
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => this.ensureConnected());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') this.ensureConnected();
+      });
+    }
+  }
+
+  public ensureConnected(): void {
+    if (!this.settings.relayUrl || !this.settings.mobileToken) return;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      this.connect();
+    }
   }
 
   public updateSettings(settings: RelaySettings): void {

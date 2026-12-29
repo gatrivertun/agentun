@@ -1089,8 +1089,9 @@ async function bootstrap(): Promise<void> {
         const sm = document.getElementById('settings-modal');
         if (sm?.classList.contains('open')) openSettingsModal();
       } else if (wasOnline && settings.mobileToken) {
-        isAuthExpired = true;
-        showToast('⚠️ 登录已过期，请重新连接');
+        // Temporary network hiccup: silently auto-reconnect in background without forcing manual re-login!
+        isConnecting = true;
+        isAuthExpired = false;
         const sm = document.getElementById('settings-modal');
         if (sm?.classList.contains('open')) openSettingsModal();
       }
