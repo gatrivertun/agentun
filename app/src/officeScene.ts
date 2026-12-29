@@ -9,6 +9,7 @@ import {
   FederatedPointerEvent,
 } from 'pixi.js';
 import type { AgentId } from './types';
+import { PERSONA_CHATTER_SCRIPTS, PERSONA_THOUGHTS } from './personaLines';
 
 export type SisterAnimState =
   | 'typing'
@@ -402,6 +403,7 @@ export class OfficeScene {
   private bubble = new Container();
   private bubbleText!: Text;
   private bubbleTimer = 0;
+  private bubbleOwnerId: AgentId | null = null;
 
   private weather: WeatherMode = 'day';
   private elapsed = 0;
@@ -559,7 +561,7 @@ export class OfficeScene {
     this.treadmillSprite.anchor.set(0.5, 1);
     this.treadmillSprite.x = 845;
     this.treadmillSprite.y = 895;
-    this.treadmillSprite.scale.set(0.4);
+    this.treadmillSprite.scale.set(0.64);
     this.treadmillSprite.eventMode = 'static';
     this.treadmillSprite.cursor = 'pointer';
     this.treadmillSprite.on('pointerdown', (e: FederatedPointerEvent) => {
@@ -576,7 +578,7 @@ export class OfficeScene {
     this.trashSprite.anchor.set(0.5, 1);
     this.trashSprite.x = 845;
     this.trashSprite.y = 1465;
-    this.trashSprite.scale.set(0.22);
+    this.trashSprite.scale.set(0.35);
     this.trashSprite.eventMode = 'static';
     this.trashSprite.cursor = 'pointer';
     this.trashSprite.on('pointerdown', (e: FederatedPointerEvent) => {
@@ -1051,7 +1053,7 @@ export class OfficeScene {
       emptyDeskSprite.anchor.set(0.5, 0.88);
       emptyDeskSprite.x = cfg.x;
       emptyDeskSprite.y = cfg.y;
-      emptyDeskSprite.scale.set(cfg.scale * 0.185);
+      emptyDeskSprite.scale.set(cfg.scale * 1.12);
       emptyDeskSprite.zIndex = Math.round(cfg.y) - 5;
       emptyDeskSprite.visible = false;
       emptyDeskSprite.eventMode = 'static';
@@ -1225,7 +1227,7 @@ export class OfficeScene {
     // Right in the center of the woven rug!
     cat.x = 555;
     cat.y = 765;
-    cat.scale.set(0.24);
+    cat.scale.set(0.56);
     cat.eventMode = 'static';
     cat.cursor = 'pointer';
     cat.on('pointerdown', (e: FederatedPointerEvent) => {
@@ -1246,13 +1248,13 @@ export class OfficeScene {
       text: '',
       style: new TextStyle({
         fontFamily: 'Segoe UI, PingFang SC, Microsoft YaHei, sans-serif',
-        fontSize: 18,
+        fontSize: 22,
         fontWeight: '700',
-        fill: 0x3b2a1e,
+        fill: 0x4a3525,
         wordWrap: true,
-        wordWrapWidth: 250,
+        wordWrapWidth: 270,
         breakWords: true,
-        lineHeight: 24,
+        lineHeight: 28,
       }),
     });
     this.bubble.addChild(bg, this.bubbleText);
@@ -1343,9 +1345,9 @@ export class OfficeScene {
     rig.frameIdx = 0;
     rig.frameTimer = 0;
     rig.routine = routine;
-    // Stand up beside her chair (left/front of desk) so she walks cleanly around her desk!
-    rig.posX = rig.homeX - 82;
-    rig.posY = rig.homeY + 16;
+    // Stand up cleanly outside her chair (left/front of desk) so she never clips the desk!
+    rig.posX = rig.homeX - 105;
+    rig.posY = rig.homeY + 24;
     rig.shadow.visible = true;
   }
 
@@ -1361,9 +1363,9 @@ export class OfficeScene {
     chosen.frameIdx = 0;
     chosen.frameTimer = 0;
     chosen.routine = routine;
-    // Stand up beside her chair (left/front of desk) so she walks cleanly around her desk!
-    chosen.posX = chosen.homeX - 82;
-    chosen.posY = chosen.homeY + 16;
+    // Stand up cleanly outside her chair (left/front of desk) so she never clips the desk!
+    chosen.posX = chosen.homeX - 105;
+    chosen.posY = chosen.homeY + 24;
     chosen.shadow.visible = true;
   }
 
@@ -1388,20 +1390,47 @@ export class OfficeScene {
     this.radialMenu.visible = false;
   }
 
-  private showBubbleFor(id: AgentId, customText?: string, priority: 'high' | 'normal' = 'normal'): void {
+  private positionBubbleAbove(rig: SisterRig, bubbleW: number): void {
+    const halfW = bubbleW / 2;
+    const minBx = 32 + halfW;
+    const maxBx = this.ROOM_W - 32 - halfW;
+    let targetX = rig.sprite.x;
+    for (const other of this.rigs.values()) {
+      if (other.id === rig.id) continue;
+      if (Math.abs(other.sprite.x - targetX) < 160 && other.sprite.y < rig.sprite.y && rig.sprite.y - other.sprite.y < 320) {
+        targetX += targetX >= other.sprite.x ? 95 : -95;
+      }
+    }
+    this.bubble.x = minBx <= maxBx ? Math.max(minBx, Math.min(maxBx, targetX)) : this.ROOM_W / 2;
+    this.bubble.y = rig.sprite.y - (rig.routine === 'none' ? 275 : 195);
+  }
+
+  private showBubbleFor(id: AgentId, customText?: string, _priority: 'high' | 'normal' = 'normal'): void {
     const rig = this.rigs.get(id);
     if (!rig) return;
-    const pool = POKE_LINES[id];
-    const lines = pool[rig.state] ?? pool.default;
-    const line = customText ?? lines[Math.floor(Math.random() * lines.length)];
+    const thoughts = PERSONA_THOUGHTS[id];
+    const line = customText ?? thoughts[Math.floor(Math.random() * thoughts.length)];
 
-    // Light up the speaking halo under the active speaker so user knows who is talking!
-    rig.speakHaloTimer = 3.2;
-    rig.speakHalo.visible = true;
+    this.bubbleOwnerId = id;
+    this.bubbleText.text = line;
+    const padX = 18;
+    const padY = 10;
+    const w = Math.max(140, this.bubbleText.width + padX * 2);
+    const h = this.bubbleText.height + padY * 2;
+    const bg = this.bubble.getChildAt(0) as Graphics;
+    bg.clear();
+    bg.roundRect(-w / 2, -h, w, h, 18);
+    bg.fill({ color: 0xfffcf6, alpha: 0.84 });
+    bg.stroke({ color: 0xe3cfb8, width: 1.8, alpha: 0.85 });
+    bg.moveTo(-7, 0).lineTo(7, 0).lineTo(0, 8).closePath();
+    bg.fill({ color: 0xfffcf6, alpha: 0.84 });
 
-    // Route all dialogue cleanly to the Top Non-Overlapping Dialogue Bar!
-    this.bubble.visible = false;
-    this.onDialogue?.(id, line, priority);
+    this.bubbleText.x = -this.bubbleText.width / 2;
+    this.bubbleText.y = -h + padY;
+    this.positionBubbleAbove(rig, w);
+    this.bubble.visible = true;
+    this.bubble.alpha = 1;
+    this.bubbleTimer = 3.6;
   }
 
   private update(dt: number): void {
@@ -1571,7 +1600,7 @@ export class OfficeScene {
           const dx = tx - rig.posX;
           const dy = ty - rig.posY;
           const dist = Math.hypot(dx, dy);
-          if (dist < 8) {
+          if (dist < 12) {
             rig.posX = tx;
             rig.posY = ty;
             return true;
@@ -1579,18 +1608,19 @@ export class OfficeScene {
           let vx = dx / dist;
           let vy = dy / dist;
 
-          // Smoothly steer around ALL workstations (both own desk and coworkers' desks!)
-          if (dist > 36) {
+          // Smoothly fade obstacle avoidance to 0 as she nears her destination (no sudden snap/stutter!)
+          const avoidWeight = Math.min(1, Math.max(0, (dist - 28) / 95));
+          if (avoidWeight > 0) {
             for (const other of this.rigs.values()) {
               const ox = other.homeX + 18;
               const oy = other.homeY - 36;
-              const rx = 160;
-              const ry = 100;
+              const rx = 185;
+              const ry = 115;
               const ndx = (rig.posX - ox) / rx;
               const ndy = (rig.posY - oy) / ry;
               const nd = Math.hypot(ndx, ndy);
               if (nd < 1.15 && nd > 0.01) {
-                const push = (1.15 - nd) * 2.2;
+                const push = (1.15 - nd) * 2.2 * avoidWeight;
                 vx += (ndx / nd) * push;
                 vy += (ndy / nd) * push;
               }
@@ -1601,7 +1631,7 @@ export class OfficeScene {
               const tdy = (rig.posY - 865) / 90;
               const td = Math.hypot(tdx, tdy);
               if (td < 1.15 && td > 0.01) {
-                const push = (1.15 - td) * 2.4;
+                const push = (1.15 - td) * 2.4 * avoidWeight;
                 vx += (tdx / td) * push;
                 vy += (tdy / td) * push;
               }
@@ -1637,8 +1667,8 @@ export class OfficeScene {
           // Stand on the wooden floor right in front of the coffee cabinet (never on top of the counter!)
           if (moveToward(860, this.roomRenderH * 0.415, 95)) {
             rig.routine = 'at_coffee';
-            rig.routineTimer = 2.0;
-            this.coffeeAnimTimer = 2.0;
+            rig.routineTimer = 0.55;
+            this.coffeeAnimTimer = 0.8;
           }
         } else if (rig.routine === 'at_coffee') {
           setTexSmooth(rig, rig.assets.walkCoffee[0]);
@@ -1657,7 +1687,7 @@ export class OfficeScene {
           // Stand cleanly on wooden floor right in front of the walnut bookshelf
           if (moveToward(270, this.roomRenderH * 0.39, 95)) {
             rig.routine = 'at_bookshelf';
-            rig.routineTimer = 2.0;
+            rig.routineTimer = 0.55;
           }
         } else if (rig.routine === 'at_bookshelf') {
           setTexSmooth(rig, rig.assets.walkBook[0]);
@@ -1900,7 +1930,7 @@ export class OfficeScene {
         this.catSprite.x += this.catDir * 24 * dt;
         if (this.catSprite.x > 680) this.catDir = -1;
         if (this.catSprite.x < 410) this.catDir = 1;
-        this.catSprite.scale.set(this.catDir * 0.24, 0.24);
+        this.catSprite.scale.set(this.catDir * 0.56, 0.56);
       }
       this.catSprite.zIndex = Math.round(this.catSprite.y);
     }
@@ -1944,32 +1974,43 @@ export class OfficeScene {
       }
     }
 
-    // 3.8 Ambient sister-to-sister banter (occasional cozy office chatter!)
+    // 3.8 Ambient sister-to-sister banter & inner thoughts (100+ persona lines!)
     if (this.activeScript.length > 0) {
       this.scriptStepTimer -= dt;
       if (this.scriptStepTimer <= 0) {
         const nextLine = this.activeScript.shift()!;
         this.showBubbleFor(nextLine.speaker, nextLine.text);
-        this.scriptStepTimer = 3.1;
+        this.scriptStepTimer = 3.5;
       }
     } else if (!this.radialMenu.visible && this.bubbleTimer <= 0) {
       this.chatterCooldown -= dt;
       if (this.chatterCooldown <= 0) {
-        this.chatterCooldown = 18 + Math.random() * 14;
-        const pick = CHATTER_SCRIPTS[Math.floor(Math.random() * CHATTER_SCRIPTS.length)];
-        this.activeScript = [...pick];
-        this.scriptStepTimer = 0.2;
+        this.chatterCooldown = 10 + Math.random() * 10;
+        if (Math.random() < 0.45) {
+          const pick = PERSONA_CHATTER_SCRIPTS[Math.floor(Math.random() * PERSONA_CHATTER_SCRIPTS.length)];
+          this.activeScript = [...pick];
+          this.scriptStepTimer = 0.2;
+        } else {
+          const ids: AgentId[] = ['gemini', 'claude', 'gpt'];
+          const who = ids[Math.floor(Math.random() * ids.length)];
+          this.showBubbleFor(who);
+        }
       }
     }
 
-    // 4. Bubble fade-out
+    // 4. Bubble live tracking (follows moving sister!) & smooth fade-out
     if (this.bubbleTimer > 0) {
+      if (this.bubbleOwnerId) {
+        const owner = this.rigs.get(this.bubbleOwnerId);
+        if (owner) this.positionBubbleAbove(owner, Math.max(140, this.bubbleText.width + 36));
+      }
       this.bubbleTimer -= dt;
       if (this.bubbleTimer < 0.4) {
         this.bubble.alpha = Math.max(0, this.bubbleTimer / 0.4);
       }
       if (this.bubbleTimer <= 0) {
         this.bubble.visible = false;
+        this.bubbleOwnerId = null;
       }
     }
   }

@@ -52,12 +52,39 @@ let drawerOpen = false;
 let drawerView: 'list' | 'chat' | 'settings' = 'list';
 let activeConvTitle = '新对话';
 let activeMessages: TranscriptItem[] = [];
+let selectedModel = 'Gemini Neon (Low)';
+let showModelPicker = false;
+let isAiWorking = false;
+
+const MODEL_OPTIONS = [
+  { id: 'Gemini Neon (Low)', label: 'Gemini Neon', tier: 'Low', icon: '✦' },
+  { id: 'Gemini Carbon (Medium)', label: 'Gemini Carbon', tier: 'Medium', icon: '✦' },
+  { id: 'Gemini Helium (Medium)', label: 'Gemini Helium', tier: 'Medium', icon: '✦' },
+  { id: 'Gemini Hydrogen (Medium)', label: 'Gemini Hydrogen', tier: 'Medium', icon: '✦' },
+  { id: 'Orchestrator (Neon)', label: 'Orchestrator (Neon)', tier: 'New', icon: '◉' },
+  { id: 'Orchestrator (Carbon)', label: 'Orchestrator (Carbon)', tier: 'New', icon: '◉' },
+  { id: 'Claude Opus 5.5', label: 'Claude Opus 5.5', tier: 'Medium', icon: '✳' },
+  { id: 'Claude Sonnet 5.5', label: 'Claude Sonnet 5.5', tier: 'Medium', icon: '✳' },
+];
+
+function renderMarkdown(raw: string): string {
+  const escaped = esc(raw);
+  // Fenced code blocks
+  const withBlocks = escaped.replace(/```[\w-]*\n?([\s\S]*?)```/g, (_m, code) => `<pre><code>${code.trim()}</code></pre>`);
+  return withBlocks
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/^### (.+)$/gm, '<div style="font-weight:800;font-size:14.5px;margin:8px 0 4px;">$1</div>')
+    .replace(/^- (.+)$/gm, '<div style="padding-left:10px;">• $1</div>')
+    .replace(/\n/g, '<br/>');
+}
 let scene: OfficeScene;
 let relay: RelayClient;
 let settings = loadSettings();
 let latestState: MonitorState | null = null;
 let isRelayOnline = false;
 let isConnecting = false;
+let isAuthExpired = false;
 let connectTimeoutTimer: number | null = null;
 let chatPollTimer: number | null = null;
 let pendingAttachmentName = '';
@@ -80,17 +107,26 @@ interface NotifyPrefs {
   onDone: boolean;
   onApproval: boolean;
   onQuota: boolean;
+  onQuotaRecovery: boolean;
 }
 
 const PREFS_KEY = 'tunsagent_notify_prefs_v1';
 function loadPrefs(): NotifyPrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (raw) return JSON.parse(raw) as NotifyPrefs;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<NotifyPrefs>;
+      return {
+        onDone: parsed.onDone ?? true,
+        onApproval: parsed.onApproval ?? true,
+        onQuota: parsed.onQuota ?? true,
+        onQuotaRecovery: parsed.onQuotaRecovery ?? true,
+      };
+    }
   } catch {
     // ignore
   }
-  return { onDone: true, onApproval: true, onQuota: true };
+  return { onDone: true, onApproval: true, onQuota: true, onQuotaRecovery: true };
 }
 let notifyPrefs = loadPrefs();
 
@@ -128,7 +164,7 @@ function showDoneBanner(id: AgentId, summary?: string): void {
 function openSettingsModal(): void {
   const modal = document.getElementById('settings-modal')!;
   const body = document.getElementById('settings-body')!;
-  const isOnline = Boolean(latestState?.desktopOnline);
+  const isOnline = isRelayOnline;
 
   const renderQuotaCard = (id: AgentId) => {
     const profile = AGENT_PROFILES[id];
@@ -136,34 +172,29 @@ function openSettingsModal(): void {
     const snap = latestState?.agents?.[id];
     const q = snap?.quota;
     const isExhausted = snap?.status === 'quota_exhausted';
-    const pct5 = typeof q?.fiveHourPct === 'number' ? q.fiveHourPct : isExhausted ? 0 : null;
-    const pctW = typeof q?.weeklyPct === 'number' ? q.weeklyPct : null;
     const resetLabel = q?.resetAt
-      ? `重置：${q.resetAt}`
-      : isExhausted
-        ? '已触限 · 等待重置'
-        : isOnline
-          ? '正常 · 未触限'
-          : '离线演示';
+      ? `预计 ${esc(q.resetAt)} 恢复`
+      : '已触限 · 等待重置';
 
-    const barClass = (pct: number | null) =>
-      pct === null ? '' : pct <= 15 ? 'low' : pct <= 40 ? 'warn' : '';
+    if (!isExhausted) {
+      return `
+        <div class="quota-card" style="flex-direction:row;justify-content:space-between;align-items:center;">
+          <span style="font-size:12.5px;font-weight:900;color:#3b2a1e;">${badge.icon} ${profile.displayName}</span>
+          <span class="quota-reset">${isOnline ? '🟢 正常可用' : '⚪ 离线待同步'}</span>
+        </div>
+      `;
+    }
 
     return `
-      <div class="quota-card">
+      <div class="quota-card" style="border-color:#f0b4b4;background:#fff8f8;">
         <div class="quota-head">
           <span>${badge.icon} ${profile.displayName}</span>
-          <span class="quota-reset">${resetLabel}</span>
+          <span class="quota-reset" style="background:#fde8e8;color:#c93b3b;">🔴 ${resetLabel}</span>
         </div>
         <div class="quota-row">
-          <span style="width:52px;">5h 额度</span>
-          <div class="quota-bar-bg"><div class="quota-bar-fill ${barClass(pct5)}" style="width:${pct5 ?? 100}%;"></div></div>
-          <span style="width:46px;text-align:right;">${pct5 !== null ? `${pct5}%` : '正常'}</span>
-        </div>
-        <div class="quota-row">
-          <span style="width:52px;">周额度</span>
-          <div class="quota-bar-bg"><div class="quota-bar-fill ${barClass(pctW)}" style="width:${pctW ?? 100}%;"></div></div>
-          <span style="width:46px;text-align:right;">${pctW !== null ? `${pctW}%` : '正常'}</span>
+          <span style="width:58px;color:#b83b3b;">5h 限额</span>
+          <div class="quota-bar-bg"><div class="quota-bar-fill low" style="width:100%;"></div></div>
+          <span style="width:46px;text-align:right;color:#b83b3b;">已达上限</span>
         </div>
       </div>
     `;
@@ -171,38 +202,82 @@ function openSettingsModal(): void {
 
   body.innerHTML = `
     <div class="settings-scroll">
-      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三兄弟额度总览（5小时 / 每周 / 重置时间）</div>
+      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三兄弟额度状态（触限时显示恢复时间）</div>
       ${(['gemini', 'claude', 'gpt'] as AgentId[]).map(renderQuotaCard).join('')}
 
-      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔗 家里电脑远程连接（${
-        isOnline ? '🟢 已连接' : isConnecting ? '🔄 正在连接中...' : '⚪ 未连接'
-      }）</div>
-      <div style="display:flex;flex-direction:column;gap:6px;background:#fff;border:1.5px solid #eadcc9;border-radius:14px;padding:10px 12px;">
-        <input id="set-url" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${esc(settings.relayUrl)}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
-        <input id="set-token" type="password" placeholder="安全密钥 (Mobile Token)" value="${esc(settings.mobileToken)}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
-        <button id="btn-set-save" class="act-chip primary" style="width:100%;">${
-          isConnecting ? '🔄 正在握手连接家里电脑...' : isOnline ? '🟢 已连接 · 重新连接' : '⚡ 连接家里电脑'
-        }</button>
+      <div class="vpn-card">
+        <button id="btn-set-save" class="vpn-orb ${isOnline ? 'online' : isConnecting ? 'connecting' : isAuthExpired ? 'error' : ''}" title="${isOnline ? '已连接家里电脑' : '点击连接家里电脑'}">
+          ${isOnline ? '✓' : isConnecting ? '◌' : '⏻'}
+        </button>
+        <div class="vpn-status-title">${
+          isOnline
+            ? '🟢 已连接家里电脑'
+            : isConnecting
+              ? '正在握手连接家里电脑…'
+              : isAuthExpired
+                ? '⚠️ 登录已过期，请重新连接'
+                : '点击上方按钮连接家里电脑'
+        }</div>
+        <div class="vpn-status-sub">${
+          isOnline
+            ? '保持在线中 · 只有点击下方注销才会退出'
+            : isConnecting
+              ? '正在验证中转密钥，请稍候…'
+              : isAuthExpired
+                ? '连接凭证已失效或长时间断线，请重新登录'
+                : '填好中转地址与密钥后点电源键一键连接'
+        }</div>
+        ${
+          isOnline
+            ? `<button id="btn-vpn-logout" style="margin-top:4px;border:1px solid rgba(255,140,140,0.55);background:rgba(255,90,90,0.16);color:#ffd4d4;border-radius:999px;padding:7px 18px;font-size:12px;font-weight:800;cursor:pointer;">注销并断开连接</button>`
+            : `<div class="vpn-fields">
+                <input id="set-url" class="vpn-input" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${esc(settings.relayUrl)}" />
+                <input id="set-token" class="vpn-input" type="password" placeholder="安全密钥 (Mobile Token)" value="${esc(settings.mobileToken)}" />
+              </div>`
+        }
       </div>
 
       <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔔 提醒通知开关</div>
       <label class="toggle-row"><span>✅ 干活完成提醒</span><input id="tog-done" type="checkbox" ${notifyPrefs.onDone ? 'checked' : ''} /></label>
       <label class="toggle-row"><span>✋ 等待审批提醒</span><input id="tog-app" type="checkbox" ${notifyPrefs.onApproval ? 'checked' : ''} /></label>
-      <label class="toggle-row"><span>⚡ 额度耗尽提醒</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>🔴 额度耗尽提醒</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>⚡ 额度恢复提醒</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
 
       <div style="display:flex;gap:8px;margin-top:2px;">
-        <button id="btn-demo-done" class="act-chip primary" style="flex:1;">✨ 试看完成庆祝</button>
         <button id="btn-clear-cache" class="act-chip" style="flex:1;">🧹 清理本地缓存</button>
       </div>
     </div>
   `;
 
-  document.getElementById('btn-set-save')!.addEventListener('click', () => {
-    settings = {
-      relayUrl: (document.getElementById('set-url') as HTMLInputElement).value.trim(),
-      mobileToken: (document.getElementById('set-token') as HTMLInputElement).value.trim(),
-    };
+  document.getElementById('btn-vpn-logout')?.addEventListener('click', () => {
+    if (connectTimeoutTimer) {
+      window.clearTimeout(connectTimeoutTimer);
+      connectTimeoutTimer = null;
+    }
+    isRelayOnline = false;
+    isConnecting = false;
+    isAuthExpired = false;
+    latestState = null;
+    localStorage.removeItem(STATE_CACHE_KEY);
+    settings = { ...settings, mobileToken: '' };
     saveSettings(settings);
+    relay.updateSettings(settings);
+    showToast('已注销并断开家里电脑连接');
+    openSettingsModal();
+  });
+
+  document.getElementById('btn-set-save')!.addEventListener('click', () => {
+    if (isRelayOnline) return;
+    const urlInput = document.getElementById('set-url') as HTMLInputElement | null;
+    const tokenInput = document.getElementById('set-token') as HTMLInputElement | null;
+    if (urlInput && tokenInput) {
+      settings = {
+        relayUrl: urlInput.value.trim(),
+        mobileToken: tokenInput.value.trim(),
+      };
+      saveSettings(settings);
+    }
+    isAuthExpired = false;
     isConnecting = true;
     openSettingsModal();
     relay.updateSettings(settings);
@@ -210,7 +285,8 @@ function openSettingsModal(): void {
     connectTimeoutTimer = window.setTimeout(() => {
       if (!isRelayOnline) {
         isConnecting = false;
-        showToast('🔴 连接超时，请检查网络或中转密钥');
+        isAuthExpired = true;
+        showToast('⚠️ 登录已过期或密钥无效，请重新连接');
         if (modal.classList.contains('open')) openSettingsModal();
       }
     }, 8000);
@@ -224,12 +300,7 @@ function openSettingsModal(): void {
   bindToggle('tog-done', 'onDone');
   bindToggle('tog-app', 'onApproval');
   bindToggle('tog-quota', 'onQuota');
-
-  document.getElementById('btn-demo-done')!.addEventListener('click', () => {
-    modal.classList.remove('open');
-    scene.celebrateTaskDone('claude');
-    showDoneBanner('claude', '代码审查与前端构建全部通过，成果已提交 ✨');
-  });
+  bindToggle('tog-quota-rec', 'onQuotaRecovery');
 
   document.getElementById('btn-clear-cache')!.addEventListener('click', () => {
     localStorage.removeItem(STATE_CACHE_KEY);
@@ -483,37 +554,95 @@ function renderDrawerBody(): void {
   }
 
   if (drawerView === 'chat') {
-    title.textContent = activeConvTitle.slice(0, 16);
+    title.textContent = activeConvTitle.slice(0, 22);
+    body.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0;';
+    const activeMod = MODEL_OPTIONS.find((m) => m.id === selectedModel) ?? MODEL_OPTIONS[0];
     body.innerHTML = `
-      <div id="chat-scroll" style="height:310px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px;">
+      <div class="ag-chat-wrap">
+        <div class="ag-messages" id="chat-scroll">
+          ${
+            activeMessages.length === 0
+              ? '<div style="margin:auto;text-align:center;color:#70757a;font-size:13.5px;padding:24px;">Ask anything, @ to mention, / for actions ✨</div>'
+              : activeMessages
+                  .map((m, idx) =>
+                    m.role === 'user'
+                      ? `<div class="ag-msg-user">${esc(m.text)}</div>`
+                      : `<div class="ag-msg-ai">
+                          <div>${renderMarkdown(m.text)}</div>
+                          <div class="ag-msg-actions">
+                            <button class="ag-copy-btn" data-copy-idx="${idx}" title="复制">📋 复制</button>
+                          </div>
+                        </div>`
+                  )
+                  .join('')
+          }
+          ${isAiWorking ? '<div class="ag-working">Working…</div>' : ''}
+        </div>
+
         ${
-          activeMessages.length === 0
-            ? '<div style="margin:auto;font-size:12px;color:#8c7765;">在下方直接输入指令，发给家里的 Antigravity 开始干活 ✨</div>'
-            : activeMessages
-                .map(
+          showModelPicker
+            ? `<div style="border-top:1px solid #e8eaed;background:#fff;max-height:46vh;overflow-y:auto;">
+                <div style="padding:10px 14px;font-size:12px;font-weight:700;color:#5f6368;display:flex;justify-content:space-between;align-items:center;">
+                  <span>Model</span>
+                  <button id="btn-close-models" style="border:none;background:transparent;font-size:15px;cursor:pointer;">✕</button>
+                </div>
+                ${MODEL_OPTIONS.map(
                   (m) => `
-          <div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:85%;background:${
-                    m.role === 'user' ? '#4a3525' : '#f4eadc'
-                  };color:${m.role === 'user' ? '#fff8ee' : '#3b2a1e'};padding:8px 11px;border-radius:14px;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div>
-        `
-                )
-                .join('')
+                  <button class="ag-model-item" data-model-id="${esc(m.id)}">
+                    <span>${m.icon} <strong>${esc(m.label)}</strong> <span style="color:#70757a;font-size:12.5px;margin-left:4px;">${esc(m.tier)}</span></span>
+                    <span style="color:#144a39;font-weight:900;">${m.id === selectedModel ? '✓' : '›'}</span>
+                  </button>`
+                ).join('')}
+              </div>`
+            : ''
         }
-      </div>
-      ${
-        pendingAttachmentName
-          ? `<div style="font-size:11px;color:#144a39;background:#eaf5ef;padding:4px 10px;border-radius:10px;margin-top:4px;display:flex;justify-content:space-between;align-items:center;"><span>📎 已选附件：${esc(pendingAttachmentName)}</span><button id="btn-clear-att" style="border:none;background:transparent;color:#144a39;font-weight:900;cursor:pointer;">✕</button></div>`
-          : ''
-      }
-      <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
-        <label for="chat-file" style="width:36px;height:36px;border-radius:12px;border:1.5px solid #e5d2ba;background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer;flex-shrink:0;" title="上传图片或附件">📎</label>
-        <input id="chat-file" type="file" accept="image/*,*/*" style="display:none;" />
-        <input id="chat-input" type="text" placeholder="给 Antigravity 发消息..." style="flex:1;border:1.5px solid #e5d2ba;border-radius:14px;padding:9px 12px;font-size:13px;background:#fff;color:#3b2a1e;outline:none;" />
-        <button id="btn-chat-send" style="border:none;border-radius:14px;background:#4a3525;color:#fff8ee;font-size:12px;font-weight:800;padding:10px 15px;cursor:pointer;">发送</button>
+
+        <div class="ag-composer">
+          ${
+            pendingAttachmentName
+              ? `<div style="font-size:11.5px;color:#144a39;background:#eaf5ef;padding:4px 10px;border-radius:10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><span>📎 ${esc(pendingAttachmentName)}</span><button id="btn-clear-att" style="border:none;background:transparent;color:#144a39;font-weight:900;cursor:pointer;">✕</button></div>`
+              : ''
+          }
+          <textarea id="chat-input" class="ag-textarea" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
+          <div class="ag-composer-bar">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <label for="chat-file" class="ag-icon-btn" style="width:30px;height:30px;font-size:18px;" title="添加附件或图片">＋</label>
+              <input id="chat-file" type="file" accept="image/*,*/*" style="display:none;" />
+              <button id="btn-pick-model" class="ag-model-pill" type="button">${activeMod.icon} ${esc(activeMod.label)} <span style="color:#70757a;">${esc(activeMod.tier)}</span> ▾</button>
+            </div>
+            <button id="btn-chat-send" class="ag-send-btn" title="发送">↑</button>
+          </div>
+        </div>
       </div>
     `;
     const scroll = document.getElementById('chat-scroll');
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
+
+    body.querySelectorAll<HTMLButtonElement>('[data-copy-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const msg = activeMessages[Number(btn.dataset.copyIdx)];
+        if (msg) {
+          void navigator.clipboard?.writeText(msg.text);
+          showToast('已复制回复内容');
+        }
+      });
+    });
+
+    document.getElementById('btn-pick-model')?.addEventListener('click', () => {
+      showModelPicker = !showModelPicker;
+      renderDrawerBody();
+    });
+    document.getElementById('btn-close-models')?.addEventListener('click', () => {
+      showModelPicker = false;
+      renderDrawerBody();
+    });
+    body.querySelectorAll<HTMLButtonElement>('[data-model-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedModel = btn.dataset.modelId || selectedModel;
+        showModelPicker = false;
+        renderDrawerBody();
+      });
+    });
 
     document.getElementById('btn-clear-att')?.addEventListener('click', () => {
       pendingAttachmentName = '';
@@ -528,7 +657,7 @@ function renderDrawerBody(): void {
     });
 
     document.getElementById('btn-chat-send')!.addEventListener('click', () => {
-      const input = document.getElementById('chat-input') as HTMLInputElement;
+      const input = document.getElementById('chat-input') as HTMLTextAreaElement;
       const rawText = input.value.trim();
       if (!rawText && !pendingAttachmentName) return;
       const text = pendingAttachmentName ? `${rawText}\n[附件: ${pendingAttachmentName}]`.trim() : rawText;
@@ -536,12 +665,12 @@ function renderDrawerBody(): void {
       const ok = relay.sendAntigravityCommand(text);
       activeMessages.push({ role: 'user', text });
       if (!ok) {
-        activeMessages.push({ role: 'assistant', text: '⚠️ 当前未连接到家里电脑，请点左上角 ⚙️ 填写中转地址与密钥。' });
+        activeMessages.push({ role: 'assistant', text: '⚠️ 当前未连接到家里电脑，请点左上角 ⚙️ 连接后再发送。' });
         renderDrawerBody();
         return;
       }
-      activeMessages.push({ role: 'assistant', text: '✨ 已发送给家里的 Antigravity 主控，正在执行中...' });
-      // Stay inside the chat drawer until the user manually closes it!
+      isAiWorking = true;
+      showModelPicker = false;
       renderDrawerBody();
       showMegaphoneBroadcast(text);
 
@@ -561,6 +690,7 @@ function renderDrawerBody(): void {
   }
 
   // Default: Official-mobile-app-style Conversation List (auto-loaded on open!)
+  body.style.cssText = 'flex:1;overflow-y:auto;padding:12px 14px;';
   title.textContent = 'Antigravity';
   body.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;">
@@ -570,10 +700,10 @@ function renderDrawerBody(): void {
           : conversations
               .map(
                 (c) => `
-        <button data-cid="${c.id}" data-title="${c.title.replace(/"/g, '&quot;')}" style="text-align:left;border:1.5px solid #ede0cf;background:#fff;border-radius:14px;padding:10px 12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <button data-cid="${esc(c.id)}" data-title="${esc(c.title)}" style="text-align:left;border:1.5px solid #ede0cf;background:#fff;border-radius:14px;padding:10px 12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <div style="min-width:0;">
-            <div style="font-size:12.5px;font-weight:800;color:#3b2a1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.title}</div>
-            <div style="font-size:10.5px;color:#8c7765;margin-top:2px;">${c.id.slice(0, 8)} · 点击查看聊天记录</div>
+            <div style="font-size:12.5px;font-weight:800;color:#3b2a1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(c.title)}</div>
+            <div style="font-size:10.5px;color:#8c7765;margin-top:2px;">${esc(c.id.slice(0, 8))} · 点击查看聊天记录</div>
           </div>
           <span style="font-size:10.5px;font-weight:800;color:${c.running ? '#2b9760' : '#8c7765'};flex-shrink:0;">${c.running ? '运行中' : '›'}</span>
         </button>
@@ -677,18 +807,18 @@ function render(): void {
         </div>
       </div>
 
-      <!-- Mobile Antigravity Chat Drawer -->
-      <div class="drawer-backdrop" id="drawer">
+      <!-- Fullscreen Mobile Antigravity Chat Drawer -->
+      <div class="drawer-backdrop fullscreen" id="drawer">
         <div class="drawer-sheet">
-          <div class="drawer-header">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <button class="close-btn" id="btn-drawer-back" style="display:none;">‹</button>
-              <h3 id="drawer-title">Antigravity</h3>
+          <div class="ag-topbar">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <button class="ag-icon-btn" id="btn-drawer-back" style="display:none;">←</button>
+              <span class="ag-title" id="drawer-title">Antigravity</span>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <button class="close-btn" id="btn-new-chat" title="新对话">＋</button>
-              <button class="close-btn" id="btn-open-cfg" title="连接设置">⚙️</button>
-              <button class="close-btn" id="btn-close-drawer">✕</button>
+            <div style="display:flex;align-items:center;gap:2px;">
+              <button class="ag-icon-btn" id="btn-new-chat" title="新对话">＋</button>
+              <button class="ag-icon-btn" id="btn-open-cfg" title="连接设置">⚙️</button>
+              <button class="ag-icon-btn" id="btn-close-drawer" title="返回工作室">✕</button>
             </div>
           </div>
           <div id="drawer-body"></div>
@@ -702,12 +832,22 @@ function render(): void {
   const toggleDrawer = (open: boolean) => {
     drawerOpen = open;
     drawer.classList.toggle('open', drawerOpen);
+    if (chatPollTimer) {
+      window.clearInterval(chatPollTimer);
+      chatPollTimer = null;
+    }
     if (open) {
       drawerView = 'list';
       renderDrawerBody();
       // Auto-sync conversations & agent states silently when opened!
       relay.requestConversations();
       relay.requestPatrol();
+      // Poll active chat transcript every 3s while user stays in chat view!
+      chatPollTimer = window.setInterval(() => {
+        if (drawerOpen && drawerView === 'chat' && activeConvId) {
+          relay.requestTranscript(activeConvId);
+        }
+      }, 3000);
     }
   };
 
@@ -793,6 +933,26 @@ async function bootstrap(): Promise<void> {
         const nextSnap = state.agents[id];
         if (!nextSnap) return;
         const prevStatus = prev?.agents?.[id]?.status;
+        const pName = AGENT_PROFILES[id].displayName;
+        if (prevStatus === 'quota_exhausted' && nextSnap.status !== 'quota_exhausted') {
+          if (notifyPrefs.onQuotaRecovery) {
+            showToast(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`);
+            enqueueDialogue(id, `老大！我的额度恢复啦，随时可以开工 ✨`, 'high');
+            try {
+              navigator.vibrate?.(45);
+            } catch {
+              // ignore
+            }
+          }
+        } else if (prevStatus && prevStatus !== 'quota_exhausted' && nextSnap.status === 'quota_exhausted') {
+          if (notifyPrefs.onQuota) {
+            showToast(`🔴 ${pName} 5h 额度已达上限`);
+          }
+        } else if (prevStatus && prevStatus !== 'waiting_approval' && nextSnap.status === 'waiting_approval') {
+          if (notifyPrefs.onApproval) {
+            showToast(`✋ ${pName} 正在等你审批确认`);
+          }
+        }
         if (prevStatus && prevStatus !== 'working' && nextSnap.status === 'working') {
           newlyWorking.push(id);
         } else if (prevStatus === 'working' && nextSnap.status === 'done') {
@@ -812,11 +972,17 @@ async function bootstrap(): Promise<void> {
       isRelayOnline = connState === 'online';
       if (isRelayOnline) {
         isConnecting = false;
+        isAuthExpired = false;
         if (connectTimeoutTimer) {
           window.clearTimeout(connectTimeoutTimer);
           connectTimeoutTimer = null;
         }
         if (!wasOnline) showToast('🟢 已成功连接家里电脑！');
+        const sm = document.getElementById('settings-modal');
+        if (sm?.classList.contains('open')) openSettingsModal();
+      } else if (wasOnline && settings.mobileToken) {
+        isAuthExpired = true;
+        showToast('⚠️ 登录已过期，请重新连接');
         const sm = document.getElementById('settings-modal');
         if (sm?.classList.contains('open')) openSettingsModal();
       }

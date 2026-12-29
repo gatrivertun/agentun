@@ -3,6 +3,10 @@ node_modules/
 dist/
 **/dist/
 *.zip
+*.apk
+*.env
+desktop-agent/.env
+mobile-uploads/
 _hunyuan_info.json
 .DS_Store
 Thumbs.db
