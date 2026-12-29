@@ -181,19 +181,39 @@ function savePrefs(p: NotifyPrefs): void {
 }
 
 let notifSeq = 100;
+const ALERT_CHANNEL_ID = 'agentun_alerts';
+
+async function initNotificationChannel(): Promise<void> {
+  try {
+    await LocalNotifications.requestPermissions();
+    await LocalNotifications.createChannel({
+      id: ALERT_CHANNEL_ID,
+      name: '工作室提醒',
+      description: 'AI 干活完成、等待审批与额度变化提醒',
+      importance: 5, // HIGH: pops heads-up banner + sound on Honor/Android!
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Web browser environment
+  }
+}
+
 function sendSystemNotification(title: string, body: string): void {
   try {
+    // Omit `schedule.at` so Android fires the notification IMMEDIATELY (zero 100ms race drop!)
     void LocalNotifications.schedule({
       notifications: [
         {
           id: ++notifSeq,
           title,
           body,
-          schedule: { at: new Date(Date.now() + 100) },
-          sound: undefined,
+          channelId: ALERT_CHANNEL_ID,
         },
       ],
-    }).catch(() => {});
+    }).catch((err) => {
+      console.warn('LocalNotifications failed:', err);
+    });
   } catch {
     // Web browser fallback
   }
@@ -305,6 +325,7 @@ function openSettingsModal(): void {
       <label class="toggle-row"><span>⚡ 额度恢复提醒</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
 
       <div style="display:flex;gap:8px;margin-top:2px;">
+        <button id="btn-test-notif" class="act-chip primary" style="flex:1;">🔔 测试系统通知</button>
         <button id="btn-clear-cache" class="act-chip" style="flex:1;">🧹 清理本地缓存</button>
       </div>
     </div>
@@ -362,6 +383,11 @@ function openSettingsModal(): void {
   bindToggle('tog-app', 'onApproval');
   bindToggle('tog-quota', 'onQuota');
   bindToggle('tog-quota-rec', 'onQuotaRecovery');
+
+  document.getElementById('btn-test-notif')?.addEventListener('click', () => {
+    sendSystemNotification('🔔 agentun 通知测试', '如果你看到这条横幅，说明荣耀系统通知通道已 100% 打通 ✨');
+    showToast('已发送测试系统通知，请看手机顶部通知栏');
+  });
 
   document.getElementById('btn-clear-cache')!.addEventListener('click', () => {
     localStorage.removeItem(STATE_CACHE_KEY);
@@ -1125,12 +1151,8 @@ async function bootstrap(): Promise<void> {
 
   relay.connect();
 
-  // Request Google-free local notification permission cleanly (never crashes without Firebase!)
-  try {
-    void LocalNotifications.requestPermissions().catch(() => {});
-  } catch {
-    // Web browser environment
-  }
+  // Create HIGH-importance Android NotificationChannel & request permission cleanly!
+  void initNotificationChannel();
   void PushNotifications;
 }
 

@@ -163,7 +163,7 @@ export function classifyFromEvents(
   const last = recent[recent.length - 1];
   const lastType = String(last?.type ?? '').toLowerCase();
 
-  if (ageMs < 90_000) {
+  if (ageMs < 25_000) {
     if (lastType.includes('approval') || lastType.includes('permission')) {
       return {
         id,
