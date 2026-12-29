@@ -36,12 +36,15 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-          # Apply custom agentun logo to Android launcher icons
+          # Apply custom agentun logo (converted to true PNG) to density mipmap folders only
           if [ -f "public/assets/agentun-logo.jpg" ]; then
-            for dir in android/app/src/main/res/mipmap-*; do
-              cp public/assets/agentun-logo.jpg "$dir/ic_launcher.png" 2>/dev/null || true
-              cp public/assets/agentun-logo.jpg "$dir/ic_launcher_round.png" 2>/dev/null || true
-              cp public/assets/agentun-logo.jpg "$dir/ic_launcher_foreground.png" 2>/dev/null || true
+            python3 -c "from PIL import Image; Image.open('public/assets/agentun-logo.jpg').convert('RGBA').save('/tmp/agentun-icon.png')" || cp public/assets/agentun-logo.jpg /tmp/agentun-icon.png
+            for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
+              if [ -d "$dir" ]; then
+                cp /tmp/agentun-icon.png "$dir/ic_launcher.png"
+                cp /tmp/agentun-icon.png "$dir/ic_launcher_round.png"
+                cp /tmp/agentun-icon.png "$dir/ic_launcher_foreground.png"
+              fi
             done
           fi
 
