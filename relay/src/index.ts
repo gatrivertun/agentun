@@ -16,11 +16,12 @@ export default {
 
     if (url.pathname === '/ws/mobile' || url.pathname === '/ws/desktop') {
       const role = url.pathname === '/ws/mobile' ? 'mobile' : 'desktop';
-      const token =
+      const token = (
         url.searchParams.get('token') ||
         request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
-        '';
-      const expected = role === 'mobile' ? env.MOBILE_TOKEN : env.AGENT_TOKEN;
+        ''
+      ).trim();
+      const expected = (role === 'mobile' ? env.MOBILE_TOKEN : env.AGENT_TOKEN || '').trim();
 
       if (!expected || token !== expected) {
         return new Response('Unauthorized', { status: 401 });
@@ -43,6 +44,8 @@ export class MonitorHub {
   private desktopSocket: WebSocket | null = null;
   private mobileSockets = new Set<WebSocket>();
   private cachedState: Record<string, unknown> | null = null;
+  private eventSeq = 0;
+  private recentEvents: Array<{ seq: number; event: Record<string, unknown> }> = [];
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -103,6 +106,16 @@ export class MonitorHub {
         });
       }
 
+      // Replay missed agent_events when mobile reconnects with ?since=<lastSeq>
+      const since = Number(url.searchParams.get('since') || '0');
+      if (Number.isFinite(since) && since > 0 && this.recentEvents.length > 0) {
+        for (const item of this.recentEvents) {
+          if (item.seq > since) {
+            this.safeSend(server, item.event);
+          }
+        }
+      }
+
       server.addEventListener('message', (event) => {
         this.handleMobileMessage(server, String(event.data));
       });
@@ -148,7 +161,11 @@ export class MonitorHub {
     }
 
     if (msg.type === 'agent_event') {
-      this.broadcastToMobiles(msg);
+      const seq = ++this.eventSeq;
+      const enriched = { ...msg, seq };
+      this.recentEvents.push({ seq, event: enriched });
+      if (this.recentEvents.length > 50) this.recentEvents.shift();
+      this.broadcastToMobiles(enriched);
       // Native independent APK push via Firebase FCM (no extra 3rd-party app needed!)
       const fcmToken = (await this.state.storage.get<string>('fcm_token')) ?? '';
       if (fcmToken && this.env.FCM_SERVER_URL && this.env.FCM_BEARER_TOKEN) {

@@ -23,6 +23,8 @@ function loadSettings(): RelaySettings {
 function saveSettings(s: RelaySettings): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    (window as unknown as { AndroidKeepAlive?: { configure: (u: string, t: string) => void } })
+      .AndroidKeepAlive?.configure(s.relayUrl, s.mobileToken);
   } catch {
     // ignore
   }
@@ -1151,6 +1153,12 @@ async function bootstrap(): Promise<void> {
   }
 
   relay.connect();
+  try {
+    (window as unknown as { AndroidKeepAlive?: { configure: (u: string, t: string) => void } })
+      .AndroidKeepAlive?.configure(settings.relayUrl, settings.mobileToken);
+  } catch {
+    // Web browser environment
+  }
 
   // Create HIGH-importance Android NotificationChannel & request permission cleanly!
   void initNotificationChannel();

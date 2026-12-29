@@ -51,15 +51,24 @@ jobs:
             done
           fi
 
-          # Inject native Android Foreground Service (works across Honor/Xiaomi/Huawei/OPPO/vivo/Pixel without GMS!)
+          # Inject Gotify/ntfy-grade native Android Foreground Service with OkHttp WebSocket + NotificationManager!
           python3 - <<'PY'
-          import os, re
+          import os
+          gradle = "android/app/build.gradle"
+          with open(gradle, "r", encoding="utf-8") as f:
+              g = f.read()
+          if "com.squareup.okhttp3:okhttp" not in g:
+              g = g.replace("dependencies {", "dependencies {\n    implementation 'com.squareup.okhttp3:okhttp:4.12.0'", 1)
+          with open(gradle, "w", encoding="utf-8") as f:
+              f.write(g)
+
           manifest = "android/app/src/main/AndroidManifest.xml"
           with open(manifest, "r", encoding="utf-8") as f:
               m = f.read()
           perms = (
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n'
+              '    <uses-permission android:name="android.permission.WAKE_LOCK" />\n'
           )
           if "FOREGROUND_SERVICE" not in m:
               m = m.replace("<application", perms + "    <application", 1)
@@ -80,34 +89,65 @@ jobs:
           import android.app.PendingIntent;
           import android.app.Service;
           import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.content.pm.ServiceInfo;
           import android.os.Build;
+          import android.os.Handler;
           import android.os.IBinder;
+          import android.os.Looper;
+          import org.json.JSONObject;
+          import java.net.URLEncoder;
+          import java.util.concurrent.TimeUnit;
+          import okhttp3.OkHttpClient;
+          import okhttp3.Request;
+          import okhttp3.Response;
+          import okhttp3.WebSocket;
+          import okhttp3.WebSocketListener;
 
           public class StudioKeepAliveService extends Service {
-              private static final String CH_ID = "agentun_keepalive";
+              public static final String PREFS = "agentun_native_prefs";
+              private static final String CH_KEEPALIVE = "agentun_keepalive";
+              private static final String CH_ALERTS = "agentun_alerts";
+              private OkHttpClient client;
+              private WebSocket ws;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private int notifId = 2000;
+              private boolean destroyed = false;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  client = new OkHttpClient.Builder()
+                      .pingInterval(25, TimeUnit.SECONDS)
+                      .readTimeout(0, TimeUnit.MILLISECONDS)
+                      .build();
+                  ensureChannels();
+              }
+
+              private void ensureChannels() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm == null) return;
+                      NotificationChannel keep = new NotificationChannel(CH_KEEPALIVE, "工作室后台守护", NotificationManager.IMPORTANCE_LOW);
+                      keep.setShowBadge(false);
+                      nm.createNotificationChannel(keep);
+                      NotificationChannel alerts = new NotificationChannel(CH_ALERTS, "工作室提醒", NotificationManager.IMPORTANCE_HIGH);
+                      alerts.enableVibration(true);
+                      nm.createNotificationChannel(alerts);
+                  }
+              }
 
               @Override
               public int onStartCommand(Intent intent, int flags, int startId) {
                   try {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          NotificationChannel ch = new NotificationChannel(
-                              CH_ID, "工作室后台守护", NotificationManager.IMPORTANCE_LOW
-                          );
-                          ch.setShowBadge(false);
-                          NotificationManager nm = getSystemService(NotificationManager.class);
-                          if (nm != null) nm.createNotificationChannel(ch);
-                      }
                       Intent openIntent = new Intent(this, MainActivity.class);
-                      PendingIntent pi = PendingIntent.getActivity(
-                          this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE
-                      );
+                      PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE);
                       Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                          ? new Notification.Builder(this, CH_ID)
+                          ? new Notification.Builder(this, CH_KEEPALIVE)
                           : new Notification.Builder(this);
                       Notification notif = b
                           .setContentTitle("🐾 agentun 工作室后台守护中")
-                          .setContentText("实时监听三姐妹干活与额度状态")
+                          .setContentText("原生后台长连接已就绪 · 锁屏秒收提醒")
                           .setSmallIcon(R.mipmap.ic_launcher)
                           .setContentIntent(pi)
                           .setOngoing(true)
@@ -118,7 +158,95 @@ jobs:
                           startForeground(1001, notif);
                       }
                   } catch (Throwable ignored) {}
+                  reconnectNativeWs();
                   return START_STICKY;
+              }
+
+              private void reconnectNativeWs() {
+                  if (destroyed) return;
+                  if (ws != null) {
+                      try { ws.close(1000, "reconnect"); } catch (Throwable ignored) {}
+                      ws = null;
+                  }
+                  SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                  String base = sp.getString("relayUrl", "").trim();
+                  String token = sp.getString("mobileToken", "").trim();
+                  int lastSeq = sp.getInt("lastSeq", 0);
+                  if (base.isEmpty() || token.isEmpty()) return;
+
+                  try {
+                      String sep = base.contains("?") ? "&" : "?";
+                      String fullUrl = base + sep + "token=" + URLEncoder.encode(token, "UTF-8") + "&since=" + lastSeq;
+                      Request req = new Request.Builder().url(fullUrl).build();
+                      ws = client.newWebSocket(req, new WebSocketListener() {
+                          @Override
+                          public void onMessage(WebSocket webSocket, String text) {
+                              try {
+                                  JSONObject obj = new JSONObject(text);
+                                  if ("agent_event".equals(obj.optString("type"))) {
+                                      int seq = obj.optInt("seq", 0);
+                                      SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+                                      int prev = p.getInt("lastSeq", 0);
+                                      if (seq > 0 && seq <= prev) return;
+                                      if (seq > 0) p.edit().putInt("lastSeq", seq).apply();
+                                      String title = obj.optString("title", "三姐妹工作室提醒");
+                                      String body = obj.optString("body", "状态已更新");
+                                      postHighAlert(title, body);
+                                  }
+                              } catch (Throwable ignored) {}
+                          }
+
+                          @Override
+                          public void onClosed(WebSocket webSocket, int code, String reason) {
+                              scheduleReconnect();
+                          }
+
+                          @Override
+                          public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                              scheduleReconnect();
+                          }
+                      });
+                  } catch (Throwable ignored) {
+                      scheduleReconnect();
+                  }
+              }
+
+              private void scheduleReconnect() {
+                  if (destroyed) return;
+                  handler.removeCallbacksAndMessages(null);
+                  handler.postDelayed(this::reconnectNativeWs, 6000);
+              }
+
+              private void postHighAlert(String title, String body) {
+                  try {
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm == null) return;
+                      Intent openIntent = new Intent(this, MainActivity.class);
+                      openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, PendingIntent.FLAG_IMMUTABLE);
+                      Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                          ? new Notification.Builder(this, CH_ALERTS)
+                          : new Notification.Builder(this);
+                      Notification n = b
+                          .setContentTitle(title)
+                          .setContentText(body)
+                          .setSmallIcon(R.mipmap.ic_launcher)
+                          .setContentIntent(pi)
+                          .setAutoCancel(true)
+                          .setPriority(Notification.PRIORITY_HIGH)
+                          .build();
+                      nm.notify(++notifId, n);
+                  } catch (Throwable ignored) {}
+              }
+
+              @Override
+              public void onDestroy() {
+                  destroyed = true;
+                  handler.removeCallbacksAndMessages(null);
+                  if (ws != null) {
+                      try { ws.close(1000, "destroy"); } catch (Throwable ignored) {}
+                  }
+                  super.onDestroy();
               }
 
               @Override
@@ -131,14 +259,33 @@ jobs:
               f.write('''package com.tunsagent.agentun;
 
           import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.os.Build;
           import android.os.Bundle;
+          import android.webkit.JavascriptInterface;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  try {
+                      getBridge().getWebView().addJavascriptInterface(new Object() {
+                          @JavascriptInterface
+                          public void configure(String relayUrl, String mobileToken) {
+                              SharedPreferences sp = getSharedPreferences(StudioKeepAliveService.PREFS, MODE_PRIVATE);
+                              sp.edit()
+                                  .putString("relayUrl", relayUrl == null ? "" : relayUrl.trim())
+                                  .putString("mobileToken", mobileToken == null ? "" : mobileToken.trim())
+                                  .apply();
+                              startKeepAlive();
+                          }
+                      }, "AndroidKeepAlive");
+                      startKeepAlive();
+                  } catch (Throwable ignored) {}
+              }
+
+              private void startKeepAlive() {
                   try {
                       Intent svc = new Intent(this, StudioKeepAliveService.class);
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

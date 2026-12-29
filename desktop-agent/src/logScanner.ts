@@ -283,19 +283,37 @@ export function scanAllAgents(opts: {
         evidence: '日志目录无 .jsonl 文件',
       };
 
-  const geminiFile = findLatestFile(opts.geminiDir, '.db-wal', 2) ?? findLatestFile(opts.geminiDir, '.db', 2);
+  // Scan Antigravity's real brain/<id>/.system_generated/logs/transcript.jsonl (never noisy .db-wal!)
+  const brainDir = path.join(opts.geminiDir, 'brain');
+  const geminiFile = findLatestFile(brainDir, 'transcript.jsonl', 4);
   let gemini: AgentSnapshot;
   if (geminiFile) {
     const ageMs = Math.max(0, nowMs - geminiFile.mtimeMs);
+    const tail = parseStructuredEvents(readTailLines(geminiFile.filePath));
+    const last = tail[tail.length - 1];
+    const lastType = String(last?.type ?? '').toUpperCase();
+    const lastStatus = String(last?.status ?? '').toUpperCase();
+    const isFinalReply = lastType === 'PLANNER_RESPONSE' && lastStatus === 'DONE';
+
+    let status: AgentStatus = 'sleeping';
+    let summary = 'Antigravity 近期空闲';
+    if (!isFinalReply && ageMs < 45_000) {
+      status = 'working';
+      summary = 'Antigravity 主控正在思考与执行中';
+    } else if (ageMs < 20 * 60_000) {
+      status = 'done';
+      summary = 'Antigravity 本轮回复已完成';
+    }
+
     gemini = {
       id: 'gemini',
       name: 'Gemini',
-      status: ageMs < 120_000 ? 'working' : ageMs < 20 * 60_000 ? 'done' : 'sleeping',
-      summary: ageMs < 120_000 ? 'Antigravity 主控活跃中' : 'Antigravity 近期空闲',
+      status,
+      summary,
       project: 'Antigravity',
       updatedAt: new Date(geminiFile.mtimeMs).toISOString(),
-      confidence: 'medium',
-      evidence: `会话库 ${Math.round(ageMs / 1000)} 秒前活跃`,
+      confidence: 'high',
+      evidence: `transcript.jsonl 末条 ${lastType || 'UNKNOWN'} (${Math.round(ageMs / 1000)}秒前)`,
     };
   } else {
     gemini = {

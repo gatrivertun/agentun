@@ -40,16 +40,17 @@ export async function listAntigravityConversations(
     const data = (await res.json()) as {
       conversations?: Array<{
         id?: string;
+        annotations?: { title?: string };
         metadata?: { title?: string };
-        state?: { summary?: string; running?: boolean };
+        state?: { summary?: string; runState?: string; updateTime?: string };
         updatedAt?: string;
       }>;
     };
     return (data.conversations ?? []).map((c) => ({
       id: c.id ?? '',
-      title: c.metadata?.title || c.state?.summary || 'Antigravity 对话',
-      updatedAt: c.updatedAt ?? null,
-      running: Boolean(c.state?.running),
+      title: c.annotations?.title || c.metadata?.title || c.state?.summary || 'Antigravity 对话',
+      updatedAt: c.state?.updateTime ?? c.updatedAt ?? null,
+      running: c.state?.runState === 'RUN_STATE_RUNNING',
     }));
   } catch {
     return null;
