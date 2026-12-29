@@ -56,8 +56,18 @@ let scene: OfficeScene;
 let relay: RelayClient;
 let settings = loadSettings();
 let latestState: MonitorState | null = null;
+let isRelayOnline = false;
 let conversations: ConversationItem[] = [];
+let activeConvId = '';
 let toastTimer: number | null = null;
+
+function esc(s: string): string {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 let modalOpenedAt = 0;
 let megaTimer: number | null = null;
 let doneBannerTimer: number | null = null;
@@ -318,7 +328,7 @@ function openPeekModal(id: AgentId): void {
   const title = document.getElementById('peek-title')!;
   const profile = AGENT_PROFILES[id];
   const snap = latestState?.agents?.[id];
-  const isLive = Boolean(latestState?.desktopOnline);
+  const isLive = isRelayOnline && Boolean(latestState?.desktopOnline);
   const statusLabel = snap ? STATUS_META[snap.status]?.label ?? snap.status : '待机中';
   const updatedText = snap?.updatedAt ? new Date(snap.updatedAt).toLocaleTimeString() : '本地缓存';
 
@@ -335,12 +345,12 @@ function openPeekModal(id: AgentId): void {
           <span style="background:#27c93f;"></span>
         </div>
         <span style="color:${isLive ? '#7ee0a8' : '#f5b971'};font-weight:800;">
-          ${isLive ? '● LIVE' : '○ 离线演示 / 缓存'} · ${snap?.project ?? 'tunsagent'}
+          ${isLive ? '● LIVE' : '○ 离线演示 / 缓存'} · ${esc(snap?.project ?? 'tunsagent')}
         </span>
       </div>
-      <div style="color:#7ee0a8;font-weight:700;margin-bottom:4px;">[${statusLabel}] ${updatedText}</div>
-      <div style="color:#f5f0e6;white-space:pre-wrap;">${snap?.summary ?? '当前未连接家里电脑，正在本地演示模式待机 ✨'}</div>
-      <div style="color:#8da095;font-size:11px;margin-top:8px;">依据：${snap?.evidence ?? '本地演示状态'}</div>
+      <div style="color:#7ee0a8;font-weight:700;margin-bottom:4px;">[${esc(statusLabel)}] ${esc(updatedText)}</div>
+      <div style="color:#f5f0e6;white-space:pre-wrap;">${esc(snap?.summary ?? '当前未连接家里电脑，正在本地演示模式待机 ✨')}</div>
+      <div style="color:#8da095;font-size:11px;margin-top:8px;">依据：${esc(snap?.evidence ?? '本地演示状态')}</div>
     </div>
   `;
   modalOpenedAt = performance.now();
@@ -468,7 +478,7 @@ function renderDrawerBody(): void {
                   (m) => `
           <div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:85%;background:${
                     m.role === 'user' ? '#4a3525' : '#f4eadc'
-                  };color:${m.role === 'user' ? '#fff8ee' : '#3b2a1e'};padding:8px 11px;border-radius:14px;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;">${m.text}</div>
+                  };color:${m.role === 'user' ? '#fff8ee' : '#3b2a1e'};padding:8px 11px;border-radius:14px;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div>
         `
                 )
                 .join('')
@@ -489,11 +499,12 @@ function renderDrawerBody(): void {
       const ok = relay.sendAntigravityCommand(text);
       activeMessages.push({ role: 'user', text });
       if (!ok) {
-        activeMessages.push({ role: 'assistant', text: '⚠️ 当前未连接到家里电脑，请点右上角 ⚙️ 填写中转地址与密钥。' });
-      } else {
-        activeMessages.push({ role: 'assistant', text: '✨ 已发送给家里的 Antigravity 主控，正在执行中...' });
+        activeMessages.push({ role: 'assistant', text: '⚠️ 当前未连接到家里电脑，请点左上角 ⚙️ 填写中转地址与密钥。' });
+        renderDrawerBody();
+        return;
       }
-      // Close drawer & play the studio megaphone broadcast ONLY for the targeted AI(s)!
+      activeMessages.push({ role: 'assistant', text: '✨ 已发送给家里的 Antigravity 主控，正在执行中...' });
+      // Close drawer & play the studio megaphone broadcast ONLY when actually sent!
       const drawerEl = document.getElementById('drawer');
       if (drawerEl) drawerEl.classList.remove('open');
       drawerOpen = false;
@@ -540,6 +551,7 @@ function renderDrawerBody(): void {
 
   body.querySelectorAll<HTMLButtonElement>('[data-cid]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      activeConvId = btn.dataset.cid || '';
       activeConvTitle = btn.dataset.title || '对话详情';
       activeMessages = [];
       drawerView = 'chat';
@@ -709,16 +721,22 @@ async function bootstrap(): Promise<void> {
   const startedAt = performance.now();
 
   if (bar) bar.style.width = '45%';
-  scene = new OfficeScene(document.getElementById('scene-host')!, {
-    onPeekMonitor: (id) => openPeekModal(id),
-    onInteractSister: (id) => openInteractModal(id),
-    onDialogue: (id, text, priority) => enqueueDialogue(id, text, priority),
-  });
-  await scene.init();
-  if (bar) bar.style.width = '100%';
-  if (sub) sub.textContent = '欢迎回来，老大 ✨';
+  try {
+    scene = new OfficeScene(document.getElementById('scene-host')!, {
+      onPeekMonitor: (id) => openPeekModal(id),
+      onInteractSister: (id) => openInteractModal(id),
+      onDialogue: (id, text, priority) => enqueueDialogue(id, text, priority),
+    });
+    await scene.init();
+    if (bar) bar.style.width = '100%';
+    if (sub) sub.textContent = '欢迎回来，老大 ✨';
+  } catch (err) {
+    if (sub) sub.textContent = '部分画面加载异常，正在进入工作室…';
+    showToast('⚠️ 场景初始化遇到小问题，已自动降级进入');
+    console.error('Scene init error:', err);
+  }
 
-  // Ensure a smooth minimum 1.1s splash presentation before fading into the live studio
+  // Always dismiss splash screen so app can NEVER get stuck!
   const elapsed = performance.now() - startedAt;
   const remain = Math.max(0, 1100 - elapsed);
   window.setTimeout(() => {
@@ -754,12 +772,15 @@ async function bootstrap(): Promise<void> {
       }
     },
     (msg) => showToast(msg),
-    () => {},
+    (connState) => {
+      isRelayOnline = connState === 'online';
+    },
     (items) => {
       conversations = items;
       if (drawerOpen && drawerView === 'list') renderDrawerBody();
     },
-    (_cid, messages) => {
+    (cid, messages) => {
+      if (activeConvId && cid && cid !== activeConvId) return;
       activeMessages = messages;
       if (drawerOpen && drawerView === 'chat') renderDrawerBody();
     }
@@ -780,10 +801,13 @@ async function bootstrap(): Promise<void> {
   }
 
   try {
-    CapApp.addListener('backButton', () => {
+    void CapApp.addListener('backButton', () => {
+      const settingsM = document.getElementById('settings-modal');
       const peek = document.getElementById('peek-modal');
       const drawer = document.getElementById('drawer');
-      if (peek?.classList.contains('open')) {
+      if (settingsM?.classList.contains('open')) {
+        settingsM.classList.remove('open');
+      } else if (peek?.classList.contains('open')) {
         peek.classList.remove('open');
       } else if (drawer?.classList.contains('open')) {
         if (drawerView !== 'list') {
@@ -794,9 +818,9 @@ async function bootstrap(): Promise<void> {
           drawerOpen = false;
         }
       } else {
-        CapApp.exitApp();
+        void CapApp.exitApp().catch(() => {});
       }
-    });
+    }).catch(() => {});
   } catch {
     // Web browser environment
   }
