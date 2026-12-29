@@ -1,0 +1,823 @@
+import './styles.css';
+import { App as CapApp } from '@capacitor/app';
+import { PushNotifications } from '@capacitor/push-notifications';
+import { OfficeScene, type SisterAnimState } from './officeScene';
+import { RelayClient, type ConversationItem, type TranscriptItem } from './relayClient';
+import { AGENT_PROFILES, STATUS_META, type AgentId, type MonitorState, type RelaySettings } from './types';
+
+const STORAGE_KEY = 'tunsagent_relay_settings_v1';
+const STATE_CACHE_KEY = 'tunsagent_last_state_v1';
+
+function loadSettings(): RelaySettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw) as RelaySettings;
+  } catch {
+    // ignore
+  }
+  return { relayUrl: '', mobileToken: '' };
+}
+
+function saveSettings(s: RelaySettings): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+  } catch {
+    // ignore
+  }
+}
+
+function mapStatusToAnim(status: string): SisterAnimState {
+  switch (status) {
+    case 'working':
+      return 'typing';
+    case 'waiting_approval':
+      return 'waiting';
+    case 'done':
+      return 'coffee';
+    case 'slacking':
+      return 'slack';
+    case 'sleeping':
+      return 'sleep';
+    case 'stuck':
+      return 'stuck';
+    case 'quota_exhausted':
+      return 'fainted';
+    default:
+      return 'coffee';
+  }
+}
+
+const appEl = document.getElementById('app')!;
+let drawerOpen = false;
+let drawerView: 'list' | 'chat' | 'settings' = 'list';
+let activeConvTitle = '新对话';
+let activeMessages: TranscriptItem[] = [];
+let scene: OfficeScene;
+let relay: RelayClient;
+let settings = loadSettings();
+let latestState: MonitorState | null = null;
+let conversations: ConversationItem[] = [];
+let toastTimer: number | null = null;
+let modalOpenedAt = 0;
+let megaTimer: number | null = null;
+let doneBannerTimer: number | null = null;
+
+interface NotifyPrefs {
+  onDone: boolean;
+  onApproval: boolean;
+  onQuota: boolean;
+}
+
+const PREFS_KEY = 'tunsagent_notify_prefs_v1';
+function loadPrefs(): NotifyPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) return JSON.parse(raw) as NotifyPrefs;
+  } catch {
+    // ignore
+  }
+  return { onDone: true, onApproval: true, onQuota: true };
+}
+let notifyPrefs = loadPrefs();
+
+function savePrefs(p: NotifyPrefs): void {
+  notifyPrefs = p;
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  } catch {
+    // ignore
+  }
+}
+
+function showDoneBanner(id: AgentId, summary?: string): void {
+  if (!notifyPrefs.onDone) return;
+  const banner = document.getElementById('done-banner');
+  const title = document.getElementById('done-title');
+  const desc = document.getElementById('done-desc');
+  if (!banner || !title || !desc) return;
+  const profile = AGENT_PROFILES[id];
+  const badge = AGENT_BADGE[id];
+  title.textContent = `${badge.icon} ${profile.displayName} 干完活啦！`;
+  desc.textContent = summary || '任务已完成并提交，点击查看最新对话结果 ✨';
+  banner.classList.add('show');
+  try {
+    navigator.vibrate?.(45);
+  } catch {
+    // ignore
+  }
+  if (doneBannerTimer) window.clearTimeout(doneBannerTimer);
+  doneBannerTimer = window.setTimeout(() => {
+    banner.classList.remove('show');
+  }, 5500);
+}
+
+function openSettingsModal(): void {
+  const modal = document.getElementById('settings-modal')!;
+  const body = document.getElementById('settings-body')!;
+  const isOnline = Boolean(latestState?.desktopOnline);
+
+  const renderQuotaCard = (id: AgentId) => {
+    const profile = AGENT_PROFILES[id];
+    const badge = AGENT_BADGE[id];
+    const snap = latestState?.agents?.[id];
+    const q = snap?.quota;
+    const isExhausted = snap?.status === 'quota_exhausted';
+    const pct5 = typeof q?.fiveHourPct === 'number' ? q.fiveHourPct : isExhausted ? 0 : null;
+    const pctW = typeof q?.weeklyPct === 'number' ? q.weeklyPct : null;
+    const resetLabel = q?.resetAt
+      ? `重置：${q.resetAt}`
+      : isExhausted
+        ? '已触限 · 等待重置'
+        : isOnline
+          ? '正常 · 未触限'
+          : '离线演示';
+
+    const barClass = (pct: number | null) =>
+      pct === null ? '' : pct <= 15 ? 'low' : pct <= 40 ? 'warn' : '';
+
+    return `
+      <div class="quota-card">
+        <div class="quota-head">
+          <span>${badge.icon} ${profile.displayName}</span>
+          <span class="quota-reset">${resetLabel}</span>
+        </div>
+        <div class="quota-row">
+          <span style="width:52px;">5h 额度</span>
+          <div class="quota-bar-bg"><div class="quota-bar-fill ${barClass(pct5)}" style="width:${pct5 ?? 100}%;"></div></div>
+          <span style="width:46px;text-align:right;">${pct5 !== null ? `${pct5}%` : '正常'}</span>
+        </div>
+        <div class="quota-row">
+          <span style="width:52px;">周额度</span>
+          <div class="quota-bar-bg"><div class="quota-bar-fill ${barClass(pctW)}" style="width:${pctW ?? 100}%;"></div></div>
+          <span style="width:46px;text-align:right;">${pctW !== null ? `${pctW}%` : '正常'}</span>
+        </div>
+      </div>
+    `;
+  };
+
+  body.innerHTML = `
+    <div class="settings-scroll">
+      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三兄弟额度总览（5小时 / 每周 / 重置时间）</div>
+      ${(['gemini', 'claude', 'gpt'] as AgentId[]).map(renderQuotaCard).join('')}
+
+      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔗 家里电脑远程连接（${isOnline ? '🟢 在线' : '⚪ 未连接'}）</div>
+      <div style="display:flex;flex-direction:column;gap:6px;background:#fff;border:1.5px solid #eadcc9;border-radius:14px;padding:10px 12px;">
+        <input id="set-url" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${settings.relayUrl}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
+        <input id="set-token" type="password" placeholder="安全密钥 (Mobile Token)" value="${settings.mobileToken}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
+        <button id="btn-set-save" class="act-chip primary" style="width:100%;">保存并自动连接</button>
+      </div>
+
+      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔔 提醒通知开关</div>
+      <label class="toggle-row"><span>✅ 干活完成提醒</span><input id="tog-done" type="checkbox" ${notifyPrefs.onDone ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>✋ 等待审批提醒</span><input id="tog-app" type="checkbox" ${notifyPrefs.onApproval ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>⚡ 额度耗尽提醒</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
+
+      <div style="display:flex;gap:8px;margin-top:2px;">
+        <button id="btn-demo-done" class="act-chip primary" style="flex:1;">✨ 试看完成庆祝</button>
+        <button id="btn-clear-cache" class="act-chip" style="flex:1;">🧹 清理本地缓存</button>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-set-save')!.addEventListener('click', () => {
+    settings = {
+      relayUrl: (document.getElementById('set-url') as HTMLInputElement).value.trim(),
+      mobileToken: (document.getElementById('set-token') as HTMLInputElement).value.trim(),
+    };
+    saveSettings(settings);
+    relay.updateSettings(settings);
+    showToast('✅ 连接配置已保存');
+    modal.classList.remove('open');
+  });
+
+  const bindToggle = (elId: string, key: keyof NotifyPrefs) => {
+    document.getElementById(elId)!.addEventListener('change', (e) => {
+      savePrefs({ ...notifyPrefs, [key]: (e.target as HTMLInputElement).checked });
+    });
+  };
+  bindToggle('tog-done', 'onDone');
+  bindToggle('tog-app', 'onApproval');
+  bindToggle('tog-quota', 'onQuota');
+
+  document.getElementById('btn-demo-done')!.addEventListener('click', () => {
+    modal.classList.remove('open');
+    scene.celebrateTaskDone('claude');
+    showDoneBanner('claude', '代码审查与前端构建全部通过，成果已提交 ✨');
+  });
+
+  document.getElementById('btn-clear-cache')!.addEventListener('click', () => {
+    localStorage.removeItem(STATE_CACHE_KEY);
+    showToast('🧹 已清理本地状态缓存');
+  });
+
+  modalOpenedAt = performance.now();
+  modal.classList.add('open');
+}
+
+function showMegaphoneBroadcast(text: string): void {
+  const banner = document.getElementById('megaphone-banner');
+  const txt = document.getElementById('mega-text');
+  if (!banner || !txt) return;
+  txt.textContent = `“${text}”`;
+  banner.classList.add('show');
+  if (megaTimer) window.clearTimeout(megaTimer);
+  megaTimer = window.setTimeout(() => {
+    banner.classList.remove('show');
+  }, 3600);
+}
+
+function showToast(msg: string): void {
+  let el = document.querySelector('.toast') as HTMLDivElement | null;
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    el.style.cssText =
+      'position:fixed;top:64px;left:50%;transform:translateX(-50%);background:rgba(48,34,24,0.92);color:#fff8ee;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;z-index:60;pointer-events:none;transition:opacity 0.2s;';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = '1';
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    if (el) el.style.opacity = '0';
+  }, 2400);
+}
+
+const AGENT_BADGE: Record<AgentId, { icon: string; color: string }> = {
+  gemini: { icon: '🐱', color: '#5c5ce0' },
+  claude: { icon: '🌻', color: '#e07a38' },
+  gpt: { icon: '🐉', color: '#8a6be0' },
+};
+
+interface DialogueItem {
+  id: AgentId;
+  text: string;
+  priority: 'high' | 'normal';
+}
+
+const dialogueQueue: DialogueItem[] = [];
+let activeDialogue: DialogueItem | null = null;
+let dialogueTimer: number | null = null;
+
+function renderDialogueBar(): void {
+  const bar = document.getElementById('dlg-bar');
+  if (!bar) return;
+  if (!activeDialogue) {
+    bar.classList.remove('visible');
+    return;
+  }
+  const profile = AGENT_PROFILES[activeDialogue.id];
+  const badge = AGENT_BADGE[activeDialogue.id];
+  const avatar = document.getElementById('dlg-avatar')!;
+  const name = document.getElementById('dlg-name')!;
+  const text = document.getElementById('dlg-text')!;
+  const queueEl = document.getElementById('dlg-queue')!;
+
+  avatar.textContent = badge.icon;
+  avatar.style.background = badge.color;
+  name.textContent = profile.displayName;
+  text.textContent = activeDialogue.text;
+  queueEl.innerHTML = dialogueQueue
+    .slice(0, 3)
+    .map((q) => `<span class="dlg-dot" style="background:${AGENT_BADGE[q.id].color};">${AGENT_BADGE[q.id].icon}</span>`)
+    .join('');
+  bar.classList.add('visible');
+}
+
+function advanceDialogue(): void {
+  if (dialogueTimer) {
+    window.clearTimeout(dialogueTimer);
+    dialogueTimer = null;
+  }
+  activeDialogue = dialogueQueue.shift() ?? null;
+  renderDialogueBar();
+  if (activeDialogue) {
+    dialogueTimer = window.setTimeout(() => advanceDialogue(), 3800);
+  }
+}
+
+function enqueueDialogue(id: AgentId, text: string, priority: 'high' | 'normal' = 'normal'): void {
+  if (activeDialogue && activeDialogue.id === id && activeDialogue.text === text) return;
+  if (dialogueQueue.some((q) => q.id === id && q.text === text)) return;
+
+  if (priority === 'high') {
+    dialogueQueue.unshift({ id, text, priority });
+    if (dialogueQueue.length > 4) dialogueQueue.pop();
+    advanceDialogue();
+  } else {
+    if (dialogueQueue.length >= 4) return;
+    dialogueQueue.push({ id, text, priority });
+    if (!activeDialogue) advanceDialogue();
+    else renderDialogueBar();
+  }
+}
+
+function openPeekModal(id: AgentId): void {
+  const modal = document.getElementById('peek-modal')!;
+  const body = document.getElementById('peek-body')!;
+  const title = document.getElementById('peek-title')!;
+  const profile = AGENT_PROFILES[id];
+  const snap = latestState?.agents?.[id];
+  const isLive = Boolean(latestState?.desktopOnline);
+  const statusLabel = snap ? STATUS_META[snap.status]?.label ?? snap.status : '待机中';
+  const updatedText = snap?.updatedAt ? new Date(snap.updatedAt).toLocaleTimeString() : '本地缓存';
+
+  // Refresh latest state on demand when opening peek monitor!
+  relay?.requestPatrol();
+
+  title.textContent = `🖥️ 偷看 ${profile.displayName} 的电脑屏幕`;
+  body.innerHTML = `
+    <div class="monitor-frame">
+      <div class="mon-top">
+        <div class="mon-dots">
+          <span style="background:#ff5f56;"></span>
+          <span style="background:#ffbd2e;"></span>
+          <span style="background:#27c93f;"></span>
+        </div>
+        <span style="color:${isLive ? '#7ee0a8' : '#f5b971'};font-weight:800;">
+          ${isLive ? '● LIVE' : '○ 离线演示 / 缓存'} · ${snap?.project ?? 'tunsagent'}
+        </span>
+      </div>
+      <div style="color:#7ee0a8;font-weight:700;margin-bottom:4px;">[${statusLabel}] ${updatedText}</div>
+      <div style="color:#f5f0e6;white-space:pre-wrap;">${snap?.summary ?? '当前未连接家里电脑，正在本地演示模式待机 ✨'}</div>
+      <div style="color:#8da095;font-size:11px;margin-top:8px;">依据：${snap?.evidence ?? '本地演示状态'}</div>
+    </div>
+  `;
+  modalOpenedAt = performance.now();
+  modal.classList.add('open');
+}
+
+function openInteractModal(id: AgentId): void {
+  const modal = document.getElementById('peek-modal')!;
+  const body = document.getElementById('peek-body')!;
+  const title = document.getElementById('peek-title')!;
+  const profile = AGENT_PROFILES[id];
+  const badge = AGENT_BADGE[id];
+  const isManual = scene.isManualOverride(id);
+  const { state, routine } = scene.getAgentVisualState(id);
+
+  // Determine which single chip is currently active for orange highlight
+  let activeKey = state as string;
+  if (routine === 'to_coffee' || routine === 'at_coffee' || routine === 'return_coffee') activeKey = 'to_coffee';
+  else if (routine === 'to_bookshelf' || routine === 'at_bookshelf' || routine === 'return_book') activeKey = 'to_bookshelf';
+  else if (routine === 'to_sofa' || routine === 'on_sofa') activeKey = 'to_sofa';
+  else if (routine === 'to_treadmill' || routine === 'on_treadmill') activeKey = 'to_treadmill';
+  else if (state === 'slack') activeKey = 'gaming';
+
+  const cls = (key: string) => `act-chip${activeKey === key ? ' active' : ''}`;
+
+  title.innerHTML = `${badge.icon} ${profile.displayName} <span class="mode-badge ${isManual ? 'manual' : 'auto'}">${isManual ? '手动演示中' : '自动同步中'}</span>`;
+  body.innerHTML = `
+    <div style="font-size:11px;font-weight:800;color:#7a6656;margin-bottom:6px;">工位状态</div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px;">
+      <button class="${cls('typing')}" data-act="typing">⌨️ 干活</button>
+      <button class="${cls('gaming')}" data-act="gaming">🎮 打游戏</button>
+      <button class="${cls('reading')}" data-act="reading">📖 看书</button>
+      <button class="${cls('sleep')}" data-act="sleep">💤 睡觉</button>
+    </div>
+
+    <div style="font-size:11px;font-weight:800;color:#7a6656;margin-bottom:6px;">起身去玩</div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
+      <button class="${cls('to_coffee')}" data-routine="to_coffee">☕ 接咖啡</button>
+      <button class="${cls('to_bookshelf')}" data-routine="to_bookshelf">📚 拿书</button>
+      <button class="${cls('to_sofa')}" data-routine="to_sofa">🛋️ 躺沙发</button>
+      <button class="${cls('to_treadmill')}" data-routine="to_treadmill">🏃 跑步机</button>
+    </div>
+
+    <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <button class="act-chip primary" data-act="peek">🖥️ 偷看屏幕</button>
+      <button class="act-chip primary" data-act="auto">🔄 恢复自动同步</button>
+    </div>
+  `;
+
+  body.querySelectorAll<HTMLButtonElement>('.act-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.act;
+      const routineVal = btn.dataset.routine as
+        | 'to_coffee'
+        | 'to_bookshelf'
+        | 'to_sofa'
+        | 'to_treadmill'
+        | undefined;
+      if (act === 'peek') {
+        openPeekModal(id);
+        return;
+      }
+      body.querySelectorAll('.act-chip').forEach((el) => el.classList.remove('active'));
+      if (act !== 'auto') btn.classList.add('active');
+      if (act === 'auto') {
+        scene.clearManualOverride(id);
+        const snap = latestState?.agents?.[id];
+        if (snap) scene.setAgentState(id, mapStatusToAnim(snap.status), true);
+        enqueueDialogue(id, '已恢复跟随真实状态自动同步 ✨', 'high');
+      } else if (act) {
+        scene.setAgentState(id, act as SisterAnimState, false);
+      } else if (routineVal) {
+        scene.triggerRoutine(id, routineVal);
+      }
+      modal.classList.remove('open');
+    });
+  });
+
+  modalOpenedAt = performance.now();
+  modal.classList.add('open');
+}
+
+function renderDrawerBody(): void {
+  const body = document.getElementById('drawer-body');
+  const title = document.getElementById('drawer-title');
+  const backBtn = document.getElementById('btn-drawer-back') as HTMLButtonElement | null;
+  if (!body || !title || !backBtn) return;
+
+  backBtn.style.display = drawerView === 'list' ? 'none' : 'inline-flex';
+
+  if (drawerView === 'settings') {
+    title.textContent = '⚙️ 连接设置';
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <label style="font-size:11px;font-weight:700;color:#7a6656;">Cloudflare 中转地址</label>
+        <input id="cfg-url" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${settings.relayUrl}" style="border:1.5px solid #e5d2ba;border-radius:12px;padding:9px 11px;font-size:12.5px;background:#fff;" />
+        <label style="font-size:11px;font-weight:700;color:#7a6656;">安全密钥 (Mobile Token)</label>
+        <input id="cfg-token" type="password" placeholder="输入连接密钥" value="${settings.mobileToken}" style="border:1.5px solid #e5d2ba;border-radius:12px;padding:9px 11px;font-size:12.5px;background:#fff;" />
+        <button id="btn-save-cfg" style="margin-top:4px;border:none;border-radius:12px;background:linear-gradient(135deg,#ffbe76,#f08a38);color:#fff;padding:10px;font-size:13px;font-weight:800;cursor:pointer;">保存并自动连接</button>
+      </div>
+    `;
+    document.getElementById('btn-save-cfg')!.addEventListener('click', () => {
+      settings = {
+        relayUrl: (document.getElementById('cfg-url') as HTMLInputElement).value.trim(),
+        mobileToken: (document.getElementById('cfg-token') as HTMLInputElement).value.trim(),
+      };
+      saveSettings(settings);
+      relay.updateSettings(settings);
+      showToast('✅ 配置已保存，正在自动连接...');
+      drawerView = 'list';
+      renderDrawerBody();
+    });
+    return;
+  }
+
+  if (drawerView === 'chat') {
+    title.textContent = activeConvTitle.slice(0, 16);
+    body.innerHTML = `
+      <div id="chat-scroll" style="height:310px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px;">
+        ${
+          activeMessages.length === 0
+            ? '<div style="margin:auto;font-size:12px;color:#8c7765;">在下方直接输入指令，发给家里的 Antigravity 开始干活 ✨</div>'
+            : activeMessages
+                .map(
+                  (m) => `
+          <div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:85%;background:${
+                    m.role === 'user' ? '#4a3525' : '#f4eadc'
+                  };color:${m.role === 'user' ? '#fff8ee' : '#3b2a1e'};padding:8px 11px;border-radius:14px;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;">${m.text}</div>
+        `
+                )
+                .join('')
+        }
+      </div>
+      <div style="display:flex;gap:6px;margin-top:4px;">
+        <input id="chat-input" type="text" placeholder="给 Antigravity 发消息..." style="flex:1;border:1.5px solid #e5d2ba;border-radius:14px;padding:9px 12px;font-size:13px;background:#fff;color:#3b2a1e;outline:none;" />
+        <button id="btn-chat-send" style="border:none;border-radius:14px;background:#4a3525;color:#fff8ee;font-size:12px;font-weight:800;padding:0 15px;cursor:pointer;">发送</button>
+      </div>
+    `;
+    const scroll = document.getElementById('chat-scroll');
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+
+    document.getElementById('btn-chat-send')!.addEventListener('click', () => {
+      const input = document.getElementById('chat-input') as HTMLInputElement;
+      const text = input.value.trim();
+      if (!text) return;
+      const ok = relay.sendAntigravityCommand(text);
+      activeMessages.push({ role: 'user', text });
+      if (!ok) {
+        activeMessages.push({ role: 'assistant', text: '⚠️ 当前未连接到家里电脑，请点右上角 ⚙️ 填写中转地址与密钥。' });
+      } else {
+        activeMessages.push({ role: 'assistant', text: '✨ 已发送给家里的 Antigravity 主控，正在执行中...' });
+      }
+      // Close drawer & play the studio megaphone broadcast ONLY for the targeted AI(s)!
+      const drawerEl = document.getElementById('drawer');
+      if (drawerEl) drawerEl.classList.remove('open');
+      drawerOpen = false;
+      showMegaphoneBroadcast(text);
+
+      const lower = text.toLowerCase();
+      const targets: AgentId[] = [];
+      if (/全员|全部|大家|三姐妹|三兄弟|一起/.test(text)) {
+        targets.push('gemini', 'claude', 'gpt');
+      } else {
+        if (/gemini|前端|ui|界面|主控|antigravity/i.test(lower)) targets.push('gemini');
+        if (/claude|克劳德|审查|评审|文案/i.test(lower)) targets.push('claude');
+        if (/gpt|codex|后端|数据库|单测|接口/i.test(lower)) targets.push('gpt');
+        if (targets.length === 0) targets.push('gemini');
+      }
+      scene.broadcastBossCommand(targets);
+    });
+    return;
+  }
+
+  // Default: Official-mobile-app-style Conversation List (auto-loaded on open!)
+  title.textContent = 'Antigravity';
+  body.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;">
+      ${
+        conversations.length === 0
+          ? '<div style="padding:18px 8px;text-align:center;font-size:12px;color:#8c7765;">连接家里电脑后，你的历史对话会自动显示在这里。<br/>点右上角「＋」可直接发新指令，或点「⚙️」配置连接。</div>'
+          : conversations
+              .map(
+                (c) => `
+        <button data-cid="${c.id}" data-title="${c.title.replace(/"/g, '&quot;')}" style="text-align:left;border:1.5px solid #ede0cf;background:#fff;border-radius:14px;padding:10px 12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div style="min-width:0;">
+            <div style="font-size:12.5px;font-weight:800;color:#3b2a1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.title}</div>
+            <div style="font-size:10.5px;color:#8c7765;margin-top:2px;">${c.id.slice(0, 8)} · 点击查看聊天记录</div>
+          </div>
+          <span style="font-size:10.5px;font-weight:800;color:${c.running ? '#2b9760' : '#8c7765'};flex-shrink:0;">${c.running ? '运行中' : '›'}</span>
+        </button>
+      `
+              )
+              .join('')
+      }
+    </div>
+  `;
+
+  body.querySelectorAll<HTMLButtonElement>('[data-cid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeConvTitle = btn.dataset.title || '对话详情';
+      activeMessages = [];
+      drawerView = 'chat';
+      renderDrawerBody();
+      relay.requestTranscript(btn.dataset.cid!);
+    });
+  });
+}
+
+function render(): void {
+  appEl.innerHTML = `
+    <div class="game-viewport">
+      <div class="splash-screen" id="splash">
+        <img class="splash-logo" src="./assets/agentun-logo.jpg" alt="agentun" />
+        <div class="splash-title">agentun</div>
+        <div class="splash-sub" id="splash-sub">正在推开工作室的门…</div>
+        <div class="splash-bar-wrap"><div class="splash-bar" id="splash-bar"></div></div>
+      </div>
+
+      <div id="scene-host" class="scene-canvas-host"></div>
+
+      <!-- Top-Left Settings & Quota Gear Button -->
+      <button class="settings-fab" id="btn-settings" title="设置与额度">⚙️</button>
+
+      <!-- Surveillance Camera REC Badge -->
+      <div class="rec-badge">
+        <span class="rec-dot"></span>
+        <span>REC</span>
+      </div>
+
+      <!-- Golden Task-Done Delivery Card -->
+      <div class="done-banner" id="done-banner">
+        <div style="font-size:22px;flex-shrink:0;">🎉</div>
+        <div style="flex:1;min-width:0;">
+          <div id="done-title" style="font-size:12.5px;font-weight:900;color:#144a39;"></div>
+          <div id="done-desc" style="font-size:11.5px;color:#5c4330;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+        </div>
+        <button class="done-btn" type="button">查看结果 ›</button>
+      </div>
+
+      <!-- Boss Megaphone Broadcast Overlay -->
+      <div class="megaphone-banner" id="megaphone-banner">
+        <div class="mega-ico">📢</div>
+        <div class="mega-content">
+          <div class="mega-label">老大语音广播 · STUDIO INTERCOM</div>
+          <div class="mega-text" id="mega-text"></div>
+        </div>
+      </div>
+
+      <!-- Top Non-Overlapping Dialogue Bar -->
+      <div class="dialogue-bar" id="dlg-bar">
+        <div class="dlg-avatar" id="dlg-avatar">🐱</div>
+        <div class="dlg-body">
+          <div class="dlg-meta">
+            <span class="dlg-name" id="dlg-name">Gemini</span>
+          </div>
+          <div class="dlg-text" id="dlg-text"></div>
+        </div>
+        <div class="dlg-queue" id="dlg-queue"></div>
+      </div>
+
+      <div class="hud-bottom" style="justify-content: flex-end;">
+        <button class="fab-btn" id="btn-remote" title="Antigravity">
+          <span class="ico">⚡</span>
+          <span class="lbl">主控</span>
+        </button>
+      </div>
+
+      <!-- Settings & Quota Modal -->
+      <div class="drawer-backdrop" id="settings-modal">
+        <div class="drawer-sheet">
+          <div class="drawer-header">
+            <h3>⚙️ 工作室设置与额度</h3>
+            <button class="close-btn" id="btn-close-settings">✕</button>
+          </div>
+          <div id="settings-body"></div>
+        </div>
+      </div>
+
+      <!-- Peek Screen Modal -->
+      <div class="drawer-backdrop" id="peek-modal">
+        <div class="drawer-sheet">
+          <div class="drawer-header">
+            <h3 id="peek-title">🖥️ 偷看屏幕</h3>
+            <button class="close-btn" id="btn-close-peek">✕</button>
+          </div>
+          <div id="peek-body"></div>
+        </div>
+      </div>
+
+      <!-- Mobile Antigravity Chat Drawer -->
+      <div class="drawer-backdrop" id="drawer">
+        <div class="drawer-sheet">
+          <div class="drawer-header">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button class="close-btn" id="btn-drawer-back" style="display:none;">‹</button>
+              <h3 id="drawer-title">Antigravity</h3>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button class="close-btn" id="btn-new-chat" title="新对话">＋</button>
+              <button class="close-btn" id="btn-open-cfg" title="连接设置">⚙️</button>
+              <button class="close-btn" id="btn-close-drawer">✕</button>
+            </div>
+          </div>
+          <div id="drawer-body"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const drawer = document.getElementById('drawer')!;
+  const peekModal = document.getElementById('peek-modal')!;
+  const toggleDrawer = (open: boolean) => {
+    drawerOpen = open;
+    drawer.classList.toggle('open', drawerOpen);
+    if (open) {
+      drawerView = 'list';
+      renderDrawerBody();
+      // Auto-sync conversations & agent states silently when opened!
+      relay.requestConversations();
+      relay.requestPatrol();
+    }
+  };
+
+  document.getElementById('btn-remote')!.addEventListener('click', () => toggleDrawer(true));
+  document.getElementById('btn-settings')!.addEventListener('click', () => openSettingsModal());
+  const settingsModal = document.getElementById('settings-modal')!;
+  document.getElementById('btn-close-settings')!.addEventListener('click', () => settingsModal.classList.remove('open'));
+  settingsModal.addEventListener('click', (e) => {
+    if (performance.now() - modalOpenedAt < 350) return;
+    if (e.target === settingsModal) settingsModal.classList.remove('open');
+  });
+  document.getElementById('done-banner')!.addEventListener('click', () => {
+    document.getElementById('done-banner')!.classList.remove('show');
+    toggleDrawer(true);
+  });
+  document.getElementById('btn-close-drawer')!.addEventListener('click', () => toggleDrawer(false));
+  drawer.addEventListener('click', (e) => {
+    if (e.target === drawer) toggleDrawer(false);
+  });
+  document.getElementById('btn-drawer-back')!.addEventListener('click', () => {
+    drawerView = 'list';
+    renderDrawerBody();
+  });
+  document.getElementById('btn-new-chat')!.addEventListener('click', () => {
+    activeConvTitle = '新对话';
+    activeMessages = [];
+    drawerView = 'chat';
+    renderDrawerBody();
+  });
+  document.getElementById('btn-open-cfg')!.addEventListener('click', () => {
+    drawerView = 'settings';
+    renderDrawerBody();
+  });
+  document.getElementById('btn-close-peek')!.addEventListener('click', () => peekModal.classList.remove('open'));
+  peekModal.addEventListener('click', (e) => {
+    if (performance.now() - modalOpenedAt < 350) return;
+    if (e.target === peekModal) peekModal.classList.remove('open');
+  });
+}
+
+async function bootstrap(): Promise<void> {
+  render();
+  const bar = document.getElementById('splash-bar');
+  const sub = document.getElementById('splash-sub');
+  const splash = document.getElementById('splash');
+  const startedAt = performance.now();
+
+  if (bar) bar.style.width = '45%';
+  scene = new OfficeScene(document.getElementById('scene-host')!, {
+    onPeekMonitor: (id) => openPeekModal(id),
+    onInteractSister: (id) => openInteractModal(id),
+    onDialogue: (id, text, priority) => enqueueDialogue(id, text, priority),
+  });
+  await scene.init();
+  if (bar) bar.style.width = '100%';
+  if (sub) sub.textContent = '欢迎回来，老大 ✨';
+
+  // Ensure a smooth minimum 1.1s splash presentation before fading into the live studio
+  const elapsed = performance.now() - startedAt;
+  const remain = Math.max(0, 1100 - elapsed);
+  window.setTimeout(() => {
+    splash?.classList.add('done');
+  }, remain);
+
+  relay = new RelayClient(
+    settings,
+    (state: MonitorState) => {
+      const prev = latestState;
+      latestState = state;
+      try {
+        localStorage.setItem(STATE_CACHE_KEY, JSON.stringify(state));
+      } catch {
+        // ignore
+      }
+      const newlyWorking: AgentId[] = [];
+      (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
+        const nextSnap = state.agents[id];
+        if (!nextSnap) return;
+        const prevStatus = prev?.agents?.[id]?.status;
+        if (prevStatus && prevStatus !== 'working' && nextSnap.status === 'working') {
+          newlyWorking.push(id);
+        } else if (prevStatus === 'working' && nextSnap.status === 'done') {
+          scene.celebrateTaskDone(id);
+          showDoneBanner(id, nextSnap.summary);
+        } else {
+          scene.setAgentState(id, mapStatusToAnim(nextSnap.status), true);
+        }
+      });
+      if (newlyWorking.length > 0) {
+        scene.broadcastBossCommand(newlyWorking);
+      }
+    },
+    (msg) => showToast(msg),
+    () => {},
+    (items) => {
+      conversations = items;
+      if (drawerOpen && drawerView === 'list') renderDrawerBody();
+    },
+    (_cid, messages) => {
+      activeMessages = messages;
+      if (drawerOpen && drawerView === 'chat') renderDrawerBody();
+    }
+  );
+
+  try {
+    const cached = localStorage.getItem(STATE_CACHE_KEY);
+    if (cached) {
+      latestState = JSON.parse(cached) as MonitorState;
+      (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
+        if (latestState?.agents?.[id]) {
+          scene.setAgentState(id, mapStatusToAnim(latestState.agents[id].status), true);
+        }
+      });
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    CapApp.addListener('backButton', () => {
+      const peek = document.getElementById('peek-modal');
+      const drawer = document.getElementById('drawer');
+      if (peek?.classList.contains('open')) {
+        peek.classList.remove('open');
+      } else if (drawer?.classList.contains('open')) {
+        if (drawerView !== 'list') {
+          drawerView = 'list';
+          renderDrawerBody();
+        } else {
+          drawer.classList.remove('open');
+          drawerOpen = false;
+        }
+      } else {
+        CapApp.exitApp();
+      }
+    });
+  } catch {
+    // Web browser environment
+  }
+
+  relay.connect();
+
+  // Register native Android FCM push token so the APK receives background notifications independently!
+  try {
+    const perm = await PushNotifications.requestPermissions();
+    if (perm.receive === 'granted') {
+      await PushNotifications.register();
+      PushNotifications.addListener('registration', (token) => {
+        relay.registerPushToken(token.value);
+      });
+      PushNotifications.addListener('pushNotificationReceived', (notif) => {
+        showToast(`${notif.title ?? '工作室提醒'} ${notif.body ?? ''}`.trim());
+      });
+    }
+  } catch {
+    // Non-Capacitor web browser environment
+  }
+}
+
+bootstrap();

@@ -1,0 +1,12 @@
+name = "tunsagent-relay"
+main = "src/index.ts"
+compatibility_date = "2025-01-29"
+
+[durable_objects]
+bindings = [
+  { name = "MONITOR_HUB", class_name = "MonitorHub" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["MonitorHub"]

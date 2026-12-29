@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>三姐妹二次元工作室 · 手游 UI 交互原型 (V2)</title>
+  <style>
+    :root {
+      --cream: #fffaf2;
+      --cream-soft: #f6ecde;
+      --wood: #c89d72;
+      --wood-deep: #5a3e28;
+      --ink: #3c2a1e;
+      --muted: #8a7360;
+      --accent: #f08a38;
+      --accent-soft: #ffe5cc;
+      --gemini: #6c5ce7;
+      --claude: #e17055;
+      --gpt: #8e7cc3;
+      --deepseek: #2e86de;
+      --green: #2eb872;
+      --glass: rgba(255, 250, 242, 0.88);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top, #3b2d24, #1d1612);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 18px 12px 32px;
+      gap: 14px;
+    }
+    /* Prototype switcher tabs */
+    .proto-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      background: rgba(255, 250, 242, 0.12);
+      padding: 6px;
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 250, 242, 0.16);
+    }
+    .proto-tab {
+      border: none;
+      background: transparent;
+      color: #f3e4d3;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .proto-tab.active {
+      background: linear-gradient(135deg, #ffbe76, #f08a38);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(240, 138, 56, 0.35);
+    }
+
+    /* 390px Mobile Game Frame */
+    .phone {
+      width: 390px;
+      height: 790px;
+      border-radius: 40px;
+      border: 9px solid #16110e;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      position: relative;
+      background: #f5e6d3;
+    }
+    .room-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      filter: saturate(1.06);
+    }
+    .screen {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+    }
+    .screen.active { display: flex; }
+
+    /* ===== TAB 1: Main Game HUD ===== */
+    .hud-top {
+      position: relative;
+      z-index: 5;
+      padding: 16px 14px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .pill-glass {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--glass);
+      backdrop-filter: blur(10px);
+      border: 2px solid #fff;
+      box-shadow: 0 6px 16px rgba(74, 48, 24, 0.16);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--wood-deep);
+    }
+    .dot-live {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 3px rgba(46, 184, 114, 0.25);
+    }
+    .radial-demo {
+      position: relative;
+      z-index: 6;
+      margin: auto;
+      width: 280px;
+      height: 220px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .speech-bubble {
+      background: #fffdf8;
+      border: 2px solid #e6cba8;
+      border-radius: 18px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      box-shadow: 0 8px 18px rgba(74, 48, 24, 0.16);
+      margin-bottom: 14px;
+      position: relative;
+    }
+    .speech-bubble::after {
+      content: "";
+      position: absolute;
+      bottom: -8px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+      border-top: 8px solid #fffdf8;
+    }
+    .arc-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      width: 100%;
+    }
+    .arc-chip {
+      background: rgba(255, 250, 242, 0.95);
+      border: 2px solid #e6cba8;
+      border-radius: 999px;
+      padding: 7px 6px;
+      font-size: 11.5px;
+      font-weight: 800;
+      color: var(--wood-deep);
+      text-align: center;
+      box-shadow: 0 5px 12px rgba(74, 48, 24, 0.14);
+      cursor: pointer;
+    }
+    .arc-chip.highlight {
+      background: linear-gradient(135deg, #ffbe76, #f08a38);
+      border-color: #fff;
+      color: #fff;
+    }
+    .hud-bottom {
+      position: relative;
+      z-index: 5;
+      padding: 0 18px 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+    .game-orb {
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      border: 3px solid #fff;
+      background: linear-gradient(145deg, #fff8ee, #f0d7b8);
+      box-shadow: 0 10px 22px rgba(68, 42, 18, 0.28);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      cursor: pointer;
+      color: var(--wood-deep);
+    }
+    .game-orb.primary {
+      background: linear-gradient(145deg, #ffbd69, #e87a24);
+      color: #fff;
+    }
+    .game-orb span:first-child { font-size: 22px; line-height: 1; }
+    .game-orb span:last-child { font-size: 10px; font-weight: 800; }
+
+    /* ===== Shared Sheet Backdrop ===== */
+    .sheet-wrap {
+      position: relative;
+      z-index: 10;
+      margin-top: auto;
+      background: rgba(255, 250, 242, 0.95);
+      backdrop-filter: blur(14px);
+      border-top-left-radius: 28px;
+      border-top-right-radius: 28px;
+      border-top: 2.5px solid #fff;
+      box-shadow: 0 -14px 36px rgba(58, 36, 18, 0.25);
+      padding: 16px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .sheet-dim {
+      position: absolute;
+      inset: 0;
+      background: rgba(32, 22, 14, 0.32);
+    }
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sheet-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--wood-deep);
+    }
+    .mini-badge {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #e5f7ed;
+      color: #1f8a52;
+    }
+    .close-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: none;
+      background: #efe2d1;
+      color: var(--wood-deep);
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    /* ===== TAB 2: Peek Her Screen ===== */
+    .terminal-card {
+      background: #241d19;
+      border: 2px solid #4a3a30;
+      border-radius: 16px;
+      padding: 12px 14px;
+      color: #f8efe6;
+      font-family: Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.65;
+      box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+    .term-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .term-tag { color: #ffbe76; font-weight: 700; }
+    .term-dim { color: #9c8878; font-size: 10.5px; }
+    .btn-row { display: flex; gap: 8px; }
+    .btn-warm {
+      flex: 1;
+      border: none;
+      border-radius: 14px;
+      padding: 10px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      background: linear-gradient(135deg, #ffbe76, #f08a38);
+      color: #fff;
+      box-shadow: 0 5px 12px rgba(240, 138, 56, 0.25);
+    }
+    .btn-soft {
+      flex: 1;
+      border: 1.5px solid #e5d2ba;
+      border-radius: 14px;
+      padding: 10px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      background: #fff;
+      color: var(--wood-deep);
+    }
+
+    /* ===== TAB 3: Remote Command & Chat History ===== */
+    .cmd-bar {
+      display: flex;
+      gap: 6px;
+      background: #fff;
+      border: 1.5px solid #e5d2ba;
+      border-radius: 16px;
+      padding: 5px 5px 5px 12px;
+    }
+    .cmd-bar input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-size: 12.5px;
+      color: var(--ink);
+      background: transparent;
+    }
+    .cmd-bar button {
+      border: none;
+      border-radius: 12px;
+      background: var(--wood-deep);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 8px 14px;
+    }
+    .conv-item {
+      background: #fff;
+      border: 1.5px solid #ede0cf;
+      border-radius: 14px;
+      padding: 9px 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .conv-item strong { font-size: 12px; color: var(--ink); display: block; }
+    .conv-item small { font-size: 10.5px; color: var(--muted); }
+    .chat-box {
+      background: #f8efe4;
+      border-radius: 16px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg {
+      max-width: 84%;
+      padding: 8px 11px;
+      border-radius: 14px;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: var(--wood-deep);
+      color: #fff8ee;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.ai {
+      align-self: flex-start;
+      background: #fff;
+      color: var(--ink);
+      border: 1px solid #ead9c3;
+      border-bottom-left-radius: 4px;
+    }
+
+    /* ===== TAB 4: Relay & Multi-AI Desk Setup ===== */
+    .field-group { display: flex; flex-direction: column; gap: 6px; }
+    .field-group label { font-size: 11px; font-weight: 800; color: var(--muted); }
+    .field-group input {
+      border: 1.5px solid #e5d2ba;
+      border-radius: 12px;
+      padding: 9px 11px;
+      font-size: 12px;
+      background: #fff;
+      color: var(--ink);
+    }
+    .ai-roster {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .ai-card {
+      background: #fff;
+      border: 1.5px solid #ead9c3;
+      border-radius: 14px;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .ai-card.on { border-color: var(--accent); background: #fff9f2; }
+    .ai-card strong { font-size: 12px; display: block; }
+    .ai-card small { font-size: 10px; color: var(--muted); }
+    .toggle {
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: #ddd0c0;
+      position: relative;
+    }
+    .toggle.on { background: var(--green); }
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.15s;
+    }
+    .toggle.on::after { transform: translateX(14px); }
+  </style>
+</head>
+<body>
+  <div class="proto-tabs" id="tabs">
+    <button class="proto-tab active" data-screen="s1">1. 主视角 HUD</button>
+    <button class="proto-tab" data-screen="s2">2. 偷看她的屏幕</button>
+    <button class="proto-tab" data-screen="s3">3. 远程主控 & 历史对话</button>
+    <button class="proto-tab" data-screen="s4">4. 中转 & 多AI工位</button>
+  </div>
+
+  <div class="phone">
+    <img class="room-bg" src="../app/public/assets/v2/room-day.png" alt="studio" />
+
+    <!-- Screen 1: Main Game HUD -->
+    <section class="screen active" id="s1">
+      <div class="hud-top">
+        <div class="pill-glass"><span class="dot-live"></span>电脑在线 · 英国直连</div>
+        <div class="pill-glass">☀️ 晴朗 · 22°C</div>
+      </div>
+
+      <div class="radial-demo">
+        <div class="speech-bubble">老大来视察啦？猫耳雷达全开 ✨</div>
+        <div class="arc-grid">
+          <div class="arc-chip highlight">⌨️ 干活</div>
+          <div class="arc-chip">☕ 咖啡</div>
+          <div class="arc-chip">🎮 摸鱼</div>
+          <div class="arc-chip">💤 睡觉</div>
+          <div class="arc-chip">🚶 散步</div>
+          <div class="arc-chip">🖥️ 看屏幕</div>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="game-orb"><span>☀️</span><span>天气</span></div>
+        <div class="game-orb primary"><span>⚡</span><span>主控</span></div>
+      </div>
+    </section>
+
+    <!-- Screen 2: Peek Her Screen -->
+    <section class="screen" id="s2">
+      <div class="sheet-dim"></div>
+      <div class="sheet-wrap">
+        <div class="sheet-head">
+          <div class="sheet-title">🖥️ 偷看 Gemini 的屏幕 <span class="mini-badge">干活中</span></div>
+          <button class="close-dot">✕</button>
+        </div>
+        <div class="terminal-card">
+          <div class="term-row">
+            <span class="term-tag">PROJECT · tunsagent</span>
+            <span class="term-dim">刚刚更新</span>
+          </div>
+          <div>&gt; 正在优化 2D 工作室补帧与互动状态机</div>
+          <div>&gt; tsc --noEmit &amp;&amp; vite build ✓ (2.58s)</div>
+          <div class="term-dim" style="margin-top:6px;">数据源：直连 Antigravity ConversationService</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn-warm">💬 查看她的完整对话</button>
+          <button class="btn-soft">🔄 恢复自动同步</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screen 3: Antigravity Remote Control & History -->
+    <section class="screen" id="s3">
+      <div class="sheet-dim"></div>
+      <div class="sheet-wrap" style="gap:10px;">
+        <div class="sheet-head">
+          <div class="sheet-title">⚡ Antigravity 远程主控</div>
+          <button class="close-dot">✕</button>
+        </div>
+        <div class="cmd-bar">
+          <input type="text" placeholder="给家里的 Antigravity 主控下发指令..." />
+          <button>发送</button>
+        </div>
+        <div class="conv-item">
+          <div>
+            <strong>三姐妹二次元工作室 · 主控开发</strong>
+            <small>2 分钟前 · ed166a35</small>
+          </div>
+          <span class="mini-badge">运行中</span>
+        </div>
+        <div class="conv-item">
+          <div>
+            <strong>D--STMNQ 后端接口重构</strong>
+            <small>1 小时前 · 71f1cb2a</small>
+          </div>
+          <span style="font-size:11px;color:#8a7360;font-weight:700;">查看</span>
+        </div>
+        <div class="chat-box">
+          <div class="msg user">帮我检查一下三姐妹的单元测试和构建状态</div>
+          <div class="msg ai">老大放心！前端 2.58s 零报错通过，电脑代理 3/3 单元测试全绿，随时可以打包 APK ✨</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screen 4: Relay & Multi-AI Desk Setup -->
+    <section class="screen" id="s4">
+      <div class="sheet-dim"></div>
+      <div class="sheet-wrap">
+        <div class="sheet-head">
+          <div class="sheet-title">⚙️ 工作室配置与中转</div>
+          <button class="close-dot">✕</button>
+        </div>
+        <div class="field-group">
+          <label>Cloudflare Worker 中转地址</label>
+          <input type="text" value="wss://tunsagent-relay.workers.dev/ws/mobile" />
+          <label>手机端安全密钥（Mobile Token）</label>
+          <input type="password" value="••••••••••••••" />
+        </div>
+        <div style="font-size:12px;font-weight:800;color:#5a3e28;">自由选择入驻工作室的 AI 搭档</div>
+        <div class="ai-roster">
+          <div class="ai-card on"><div><strong>Gemini</strong><small>星空猫娘</small></div><div class="toggle on"></div></div>
+          <div class="ai-card on"><div><strong>Claude</strong><small>向日葵</small></div><div class="toggle on"></div></div>
+          <div class="ai-card on"><div><strong>GPT</strong><small>银白龙娘</small></div><div class="toggle on"></div></div>
+          <div class="ai-card"><div><strong>DeepSeek</strong><small>敬请期待</small></div><div class="toggle"></div></div>
+        </div>
+        <button class="btn-warm">保存配置并重连</button>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    document.querySelectorAll('.proto-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.proto-tab').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(btn.dataset.screen).classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>

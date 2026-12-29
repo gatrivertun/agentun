@@ -1,0 +1,8 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+*.zip
+_hunyuan_info.json
+.DS_Store
+Thumbs.db

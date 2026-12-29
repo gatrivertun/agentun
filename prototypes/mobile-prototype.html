@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>三兄弟监视面板 · 手机端原型</title>
+  <style>
+    :root {
+      --bg: #f6f0e6;
+      --surface: #fffdf9;
+      --surface-soft: #f2e8da;
+      --border: #e6d7c3;
+      --text: #36281e;
+      --muted: #7c6858;
+      --amber: #e28735;
+      --amber-deep: #c76b1b;
+      --green: #2f9e66;
+      --blue: #4e6ef2;
+      --purple: #845ef7;
+      --red: #e05252;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #231d19;
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 20px 12px;
+    }
+    .phone {
+      width: 390px;
+      background: var(--bg);
+      border-radius: 36px;
+      border: 8px solid #161210;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px 10px;
+      background: linear-gradient(180deg, #fffaf2, #f6f0e6);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .brand h1 {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+    .brand small {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #e8f7ee;
+      color: #1f7a4c;
+      border: 1px solid #bfe6ce;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 3px rgba(47,158,102,0.2);
+    }
+    .scene-wrap {
+      position: relative;
+      margin: 10px 12px 0;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1.5px solid var(--border);
+      background: #2b211a;
+      aspect-ratio: 16 / 9;
+      box-shadow: 0 6px 16px rgba(82, 54, 28, 0.12);
+    }
+    .scene-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .scene-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(34, 24, 18, 0.72);
+      color: #fff7ec;
+      font-size: 10px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      backdrop-filter: blur(4px);
+    }
+    .scene-hint {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      background: rgba(255, 248, 236, 0.9);
+      color: #5b3b1e;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 999px;
+    }
+    .controls {
+      padding: 10px 12px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .patrol-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .patrol-btn {
+      flex: 1;
+      border: none;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #f39c45, #d97222);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      padding: 11px 14px;
+      box-shadow: 0 6px 14px rgba(217, 114, 34, 0.28);
+      cursor: pointer;
+    }
+    .patrol-meta {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: right;
+      line-height: 1.3;
+      min-width: 78px;
+    }
+    .cmd-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 6px 6px 6px 12px;
+    }
+    .cmd-box input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .cmd-box button {
+      border: none;
+      border-radius: 10px;
+      background: #36281e;
+      color: #fff8ee;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    .section-title {
+      padding: 8px 14px 4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--muted);
+    }
+    .cards {
+      padding: 0 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .agent-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1.5px solid var(--border);
+      background: #f5ede2;
+    }
+    .agent-name {
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .agent-task {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+    .state-tag {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .st-work { background: #e8f7ee; color: #1f7a4c; }
+    .st-wait { background: #fff3db; color: #b56609; }
+    .st-done { background: #ece8ff; color: #5b3fd6; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text);
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: #36281e;
+      color: #fff;
+      border-color: #36281e;
+    }
+    .logs {
+      margin: 8px 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .log-item {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      gap: 8px;
+      line-height: 1.4;
+    }
+    .log-time {
+      font-weight: 700;
+      color: var(--amber-deep);
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="phone">
+    <div class="topbar">
+      <div class="brand">
+        <h1>三兄弟监视面板</h1>
+        <small>Antigravity 远程监视与主控台</small>
+      </div>
+      <div class="status-pill"><span class="dot"></span>电脑在线 · CF中转</div>
+    </div>
+
+    <div class="scene-wrap">
+      <img src="../assets/prototype-office.webp" alt="办公室原型场景" />
+      <div class="scene-badge">PixiJS 骨骼场景 · 横版等比缩放</div>
+      <div class="scene-hint">左门可点开关 · 奶娃探头扒门</div>
+    </div>
+
+    <div class="controls">
+      <div class="patrol-row">
+        <button class="patrol-btn">🕵️ 派奶娃去巡查</button>
+        <div class="patrol-meta">上次巡查<br />2 分钟前</div>
+      </div>
+      <div class="cmd-box">
+        <input type="text" placeholder="给 Antigravity 主控发指令..." />
+        <button>发送</button>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <span>三姐妹状态与手动动作控制</span>
+      <span>点按钮立即切换 · 可恢复自动</span>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-head">
+          <div class="agent-info">
+            <img class="avatar" src="../assets/gemini-q.png" alt="Gemini" />
+            <div>
+              <div class="agent-name">Gemini · 主控</div>
+              <div class="agent-task">tunsagent · 正在推进原型验收</div>
+            </div>
+          </div>
+          <span class="state-tag st-work">干活中</span>
+        </div>
+        <div class="actions">
+          <button class="chip active">敲键盘</button>
+          <button class="chip">喝咖啡</button>
+          <button class="chip">玩手机</button>
+          <button class="chip">打游戏</button>
+          <button class="chip">睡觉</button>
+          <button class="chip">伸展</button>
+          <button class="chip">昏倒</button>
+          <button class="chip">恢复自动</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="agent-info">
+            <img class="avatar" src="../assets/claude-q.png" alt="Claude" />
+            <div>
+              <div class="agent-name">Claude · 评审</div>
+              <div class="agent-task">tunsagent · 等待指令确认</div>
+            </div>
+          </div>
+          <span class="state-tag st-wait">等批准</span>
+        </div>
+        <div class="actions">
+          <button class="chip">敲键盘</button>
+          <button class="chip active">停手看屏</button>
+          <button class="chip">喝咖啡</button>
+          <button class="chip">摸鱼</button>
+          <button class="chip">睡觉</button>
+          <button class="chip">昏倒</button>
+          <button class="chip">恢复自动</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="agent-info">
+            <img class="avatar" src="../assets/gpt-q.png" alt="GPT" />
+            <div>
+              <div class="agent-name">GPT (Codex) · 后端</div>
+              <div class="agent-task">rollout-1228 · 本轮任务已完成</div>
+            </div>
+          </div>
+          <span class="state-tag st-done">干完了</span>
+        </div>
+        <div class="actions">
+          <button class="chip">敲键盘</button>
+          <button class="chip active">伸展</button>
+          <button class="chip">喝咖啡</button>
+          <button class="chip">打游戏</button>
+          <button class="chip">睡觉</button>
+          <button class="chip">昏倒</button>
+          <button class="chip">恢复自动</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <span>巡查日志</span>
+      <span>最近 3 条</span>
+    </div>
+
+    <div class="logs">
+      <div class="log-item"><span class="log-time">17:01</span><span>奶娃探头巡查完毕：Gemini 干活中，Claude 等批准，GPT 干完了。</span></div>
+      <div class="log-item"><span class="log-time">16:58</span><span>已向 Antigravity 主控下发指令：“生成手机端原型图”。</span></div>
+      <div class="log-item"><span class="log-time">16:55</span><span>电脑代理已通过 Cloudflare 中转上线。</span></div>
+    </div>
+  </div>
+</body>
+</html>

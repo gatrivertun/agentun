@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>agentun · 新版交互与窥屏 UI 原型</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      background: #0d261e;
+      font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      display: flex;
+      justify-content: center;
+      min-height: 100vh;
+      color: #3b2a1e;
+    }
+    .phone {
+      position: relative;
+      width: 100%;
+      max-width: 430px;
+      height: 100dvh;
+      overflow: hidden;
+      background: #1c1815;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Studio Background */
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: url('./assets/v2/studio-v4-day.jpg') center top / cover no-repeat;
+    }
+
+    /* 1. Top Non-Overlapping Dialogue Bar (pinned to safe top area, NEVER covers characters!) */
+    .dialogue-bar {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 18px;
+      background: rgba(255, 250, 242, 0.94);
+      border: 1.5px solid rgba(196, 160, 120, 0.7);
+      box-shadow: 0 8px 24px rgba(24, 16, 10, 0.22);
+      backdrop-filter: blur(10px);
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    .dialogue-bar.idle { opacity: 0.92; }
+    .dlg-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 17px;
+      font-weight: 800;
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+    }
+    .dlg-body { flex: 1; min-width: 0; }
+    .dlg-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+    .dlg-name { font-size: 12px; font-weight: 900; color: #144a39; }
+    .dlg-tag {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #e9f3ee;
+      color: #1a5c47;
+    }
+    .dlg-text {
+      font-size: 13px;
+      font-weight: 600;
+      color: #3b2a1e;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dlg-queue {
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .dlg-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      font-size: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      opacity: 0.85;
+    }
+
+    /* Hint Pill */
+    .hint-pill {
+      position: absolute;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 25;
+      background: rgba(20, 74, 57, 0.86);
+      color: #f4f1e6;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+      pointer-events: none;
+    }
+
+    /* 2. Split Hotspots: Monitor (Peek Screen) vs Character/Chair (Interact) */
+    .desk-group {
+      position: absolute;
+      width: 158px;
+      height: 120px;
+    }
+    .desk-card {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 16px;
+      border: 2px dashed rgba(255, 250, 242, 0.72);
+      background: rgba(20, 74, 57, 0.16);
+      backdrop-filter: blur(2px);
+    }
+    .hotspot-screen {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 72px;
+      height: 54px;
+      border-radius: 10px;
+      background: rgba(25, 36, 32, 0.88);
+      border: 2px solid #7ee0a8;
+      color: #7ee0a8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      transition: transform 0.12s;
+    }
+    .hotspot-screen:active { transform: scale(0.94); }
+    .hotspot-char {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      width: 72px;
+      height: 68px;
+      border-radius: 12px;
+      background: rgba(255, 248, 236, 0.92);
+      border: 2px solid #e09f5a;
+      color: #4a3525;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 900;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.22);
+      transition: transform 0.12s;
+    }
+    .hotspot-char:active { transform: scale(0.94); }
+    .char-status {
+      font-size: 9.5px;
+      color: #1d5c46;
+      margin-top: 2px;
+      font-weight: 700;
+    }
+
+    /* Bottom FABs */
+    .bottom-bar {
+      position: absolute;
+      bottom: 18px;
+      left: 16px;
+      right: 16px;
+      z-index: 25;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .btn-chatter {
+      border: 1.5px solid rgba(255, 250, 242, 0.65);
+      background: rgba(45, 32, 24, 0.82);
+      color: #fff8ee;
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn-main {
+      border: 1.5px solid rgba(126, 224, 168, 0.45);
+      background: linear-gradient(135deg, #1b5c47, #113b2d);
+      color: #fff8ee;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 13px;
+      font-weight: 900;
+      box-shadow: 0 6px 18px rgba(10, 36, 28, 0.4);
+      cursor: pointer;
+    }
+
+    /* Modal / Bottom Sheet */
+    .backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      background: rgba(12, 22, 18, 0.42);
+      display: flex;
+      align-items: flex-end;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .backdrop.open { opacity: 1; pointer-events: auto; }
+    .sheet {
+      width: 100%;
+      background: #fffaf2;
+      border-radius: 24px 24px 0 0;
+      padding: 16px 16px 24px;
+      box-shadow: 0 -10px 30px rgba(0,0,0,0.28);
+      transform: translateY(100%);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .backdrop.open .sheet { transform: translateY(0); }
+    .sheet-hd {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .sheet-title { font-size: 15px; font-weight: 900; color: #144a39; }
+    .close-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: none;
+      background: #efe3d2;
+      color: #5c4330;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    /* Monitor Peek Screen */
+    .monitor-frame {
+      background: #18201c;
+      border: 3px solid #35473e;
+      border-radius: 16px;
+      padding: 12px 14px;
+      color: #e6f2ea;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      box-shadow: inset 0 0 24px rgba(0,0,0,0.45);
+    }
+    .mon-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #2b3b33;
+      font-size: 11px;
+    }
+    .mon-dots { display: flex; gap: 5px; }
+    .mon-dots span { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .mon-code { color: #b7e4c7; white-space: pre-wrap; }
+
+    /* Action Chips */
+    .sec-lbl { font-size: 11px; font-weight: 800; color: #7a6656; margin: 10px 0 6px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .chip {
+      border: 1.5px solid #e6d5c0;
+      background: #fff;
+      color: #4a3525;
+      border-radius: 12px;
+      padding: 10px 4px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      text-align: center;
+    }
+    .chip:active { background: #f2e5d4; transform: scale(0.96); }
+    .chip.green { background: #eaf5ef; border-color: #b7dcc8; color: #144a39; }
+  </style>
+</head>
+<body>
+  <div class="phone">
+    <div class="stage">
+      <!-- Non-overlapping Top Dialogue Bar -->
+      <div class="dialogue-bar" id="dlg-bar">
+        <div class="dlg-avatar" id="dlg-avatar" style="background:#5c5ce0;">🐱</div>
+        <div class="dlg-body">
+          <div class="dlg-meta">
+            <span class="dlg-name" id="dlg-name">Gemini</span>
+            <span class="dlg-tag" id="dlg-tag">顶部对话条 · 不遮挡画面</span>
+          </div>
+          <div class="dlg-text" id="dlg-text">点「显示器」直接窥屏，点「人物」切状态，对话绝不挡人啦 ✨</div>
+        </div>
+        <div class="dlg-queue">
+          <div class="dlg-dot" style="background:#e07a38;" title="Claude 排队中">🌻</div>
+          <div class="dlg-dot" style="background:#8a6be0;" title="GPT 排队中">🐉</div>
+        </div>
+      </div>
+
+      <div class="hint-pill">👆 试试分别点【🖥️ 电脑屏幕】和【👧 人物】</div>
+
+      <!-- Gemini Workstation (Split Hotspots) -->
+      <div class="desk-group" style="top: 43%; left: 6%;">
+        <div class="desk-card">
+          <button class="hotspot-screen" onclick="openPeek('gemini')">
+            <span>🖥️ 屏幕</span>
+            <span style="font-size:9px;opacity:0.85;">点我窥屏</span>
+          </button>
+          <button class="hotspot-char" onclick="openInteract('gemini')">
+            <span>🐱 Gemini</span>
+            <span class="char-status" id="st-gemini">⌨️ 干活中</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Claude Workstation (Split Hotspots) -->
+      <div class="desk-group" style="top: 49%; right: 6%;">
+        <div class="desk-card">
+          <button class="hotspot-screen" onclick="openPeek('claude')">
+            <span>🖥️ 屏幕</span>
+            <span style="font-size:9px;opacity:0.85;">点我窥屏</span>
+          </button>
+          <button class="hotspot-char" onclick="openInteract('claude')">
+            <span>🌻 Claude</span>
+            <span class="char-status" id="st-claude">☕ 接咖啡</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- GPT Workstation (Split Hotspots) -->
+      <div class="desk-group" style="top: 66%; left: 10%;">
+        <div class="desk-card">
+          <button class="hotspot-screen" onclick="openPeek('gpt')">
+            <span>🖥️ 屏幕</span>
+            <span style="font-size:9px;opacity:0.85;">点我窥屏</span>
+          </button>
+          <button class="hotspot-char" onclick="openInteract('gpt')">
+            <span>🐉 GPT</span>
+            <span class="char-status" id="st-gpt">🎮 摸鱼中</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="bottom-bar">
+        <button class="btn-chatter" onclick="nextChatter()">💬 测试顶部对话</button>
+        <button class="btn-main" onclick="say('gemini', '主控抽屉保持原样，点我随时发指令 ⚡')">⚡ 主控</button>
+      </div>
+
+      <!-- Peek Screen Sheet (Triggered ONLY by tapping the Monitor!) -->
+      <div class="backdrop" id="peek-backdrop" onclick="if(event.target===this) closeAll()">
+        <div class="sheet">
+          <div class="sheet-hd">
+            <div class="sheet-title" id="peek-title">🖥️ 实时窥屏</div>
+            <button class="close-btn" onclick="closeAll()">✕</button>
+          </div>
+          <div class="monitor-frame">
+            <div class="mon-top">
+              <div class="mon-dots">
+                <span style="background:#ff5f56;"></span>
+                <span style="background:#ffbd2e;"></span>
+                <span style="background:#27c93f;"></span>
+              </div>
+              <span id="peek-meta" style="color:#7ee0a8;">LIVE · tunsagent</span>
+            </div>
+            <div class="mon-code" id="peek-code"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Character Interact Sheet (Triggered by tapping Character / Chair!) -->
+      <div class="backdrop" id="act-backdrop" onclick="if(event.target===this) closeAll()">
+        <div class="sheet">
+          <div class="sheet-hd">
+            <div class="sheet-title" id="act-title">👧 角色互动</div>
+            <button class="close-btn" onclick="closeAll()">✕</button>
+          </div>
+          <div class="sec-lbl">工位状态</div>
+          <div class="grid-4">
+            <button class="chip" onclick="setAct('⌨️ 干活中', '收到！立刻回到工位敲代码 ✨')">⌨️ 干活</button>
+            <button class="chip" onclick="setAct('🎮 摸鱼中', '偷偷开一把，老大别告诉别人~')">🎮 打游戏</button>
+            <button class="chip" onclick="setAct('📖 看书中', '翻两页书充充电 📖')">📖 看书</button>
+            <button class="chip" onclick="setAct('💤 睡觉中', 'zZZ…先眯十分钟…')">💤 睡觉</button>
+          </div>
+          <div class="sec-lbl">起身去玩</div>
+          <div class="grid-4">
+            <button class="chip" onclick="setAct('☕ 接咖啡', '我去咖啡机续杯热拿铁 ☕')">☕ 接咖啡</button>
+            <button class="chip" onclick="setAct('📚 拿书中', '去书架挑本新书看~')">📚 拿书</button>
+            <button class="chip" onclick="setAct('🛋️ 躺沙发', '去沙发葛优躺一会儿 🛋️')">🛋️ 躺沙发</button>
+            <button class="chip" onclick="setAct('🏃 跑步机', '上跑步机活动一下筋骨！')">🏃 跑步机</button>
+          </div>
+          <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;">
+            <button class="chip green" style="padding:8px 14px;" onclick="switchToPeek()">🖥️ 顺便看她屏幕</button>
+            <button class="chip green" style="padding:8px 14px;" onclick="setAct('🔄 自动托管', '已恢复跟随真实状态自动同步 ✨')">🔄 恢复自动</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const AGENTS = {
+      gemini: { name: 'Gemini', icon: '🐱', color: '#5c5ce0', code: '> npm run build\n✓ 771 modules transformed.\n✓ built in 2.94s\n\n[状态] 正在优化工作室前端交互与动画帧过渡...' },
+      claude: { name: 'Claude', icon: '🌻', color: '#e07a38', code: '[代码审查报告]\n- 检查 officeScene.ts 懒加载队列: PASS\n- 检查空工位点击热区: PASS\n\n[状态] 刚泡好热咖啡，准备做下一轮架构核对' },
+      gpt: { name: 'GPT', icon: '🐉', color: '#8a6be0', code: '=== 🎮 摸鱼实况 ===\n当前窗口：DeltaForce.exe (小窗挂机中)\n后端单测：3/3 PASS (logScanner.test.ts)\n\n[提示] 戳一下人物可以把她叫回来干活！' }
+    };
+    const CHATTER = [
+      ['gemini', 'Claude 姐姐，这版顶部对话条完全不挡画面了喵 ✨'],
+      ['claude', '嗯嗯，而且字号清晰多了，不会挤在头顶上 🌻'],
+      ['gpt', '点我屏幕就能偷看我打游戏，点我本人才能叫我干活！']
+    ];
+    let chatterIdx = 0;
+    let currentAgent = 'gemini';
+
+    function say(id, text) {
+      const a = AGENTS[id];
+      document.getElementById('dlg-avatar').textContent = a.icon;
+      document.getElementById('dlg-avatar').style.background = a.color;
+      document.getElementById('dlg-name').textContent = a.name;
+      document.getElementById('dlg-text').textContent = text;
+    }
+    function nextChatter() {
+      const [id, text] = CHATTER[chatterIdx % CHATTER.length];
+      chatterIdx++;
+      say(id, text);
+    }
+    function openPeek(id) {
+      currentAgent = id;
+      const a = AGENTS[id];
+      document.getElementById('peek-title').textContent = `🖥️ 偷看 ${a.name} 的电脑屏幕`;
+      document.getElementById('peek-code').textContent = a.code;
+      document.getElementById('peek-backdrop').classList.add('open');
+      say(id, '呀，老大在偷看我的屏幕呢 👀');
+    }
+    function openInteract(id) {
+      currentAgent = id;
+      const a = AGENTS[id];
+      document.getElementById('act-title').textContent = `${a.icon} ${a.name} · 角色互动`;
+      document.getElementById('act-backdrop').classList.add('open');
+      say(id, '老大点我啦，要我干活还是去摸鱼呀？');
+    }
+    function setAct(label, line) {
+      document.getElementById('st-' + currentAgent).textContent = label;
+      say(currentAgent, line);
+      closeAll();
+    }
+    function switchToPeek() {
+      closeAll();
+      setTimeout(() => openPeek(currentAgent), 120);
+    }
+    function closeAll() {
+      document.getElementById('peek-backdrop').classList.remove('open');
+      document.getElementById('act-backdrop').classList.remove('open');
+    }
+  </script>
+</body>
+</html>

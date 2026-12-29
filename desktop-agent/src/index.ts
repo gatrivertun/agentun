@@ -1,0 +1,232 @@
+import WebSocket from 'ws';
+import { scanAllAgents, type AgentId, type AgentSnapshot } from './logScanner.ts';
+import {
+  dispatchToAntigravity,
+  listAntigravityConversations,
+  readLocalTranscript,
+} from './antigravityClient.ts';
+
+const RELAY_WS_URL = process.env.RELAY_WS_URL ?? '';
+const AGENT_TOKEN = process.env.AGENT_TOKEN ?? '';
+const CLAUDE_PROJECTS_DIR = process.env.CLAUDE_PROJECTS_DIR ?? 'C:\\Users\\59808\\.claude\\projects';
+const CODEX_SESSIONS_DIR = process.env.CODEX_SESSIONS_DIR ?? 'C:\\Users\\59808\\.codex\\sessions';
+const GEMINI_AGY_DIR = process.env.GEMINI_AGY_DIR ?? 'C:\\Users\\59808\\.gemini\\antigravity';
+
+interface PatrolLogEntry {
+  id: string;
+  timestamp: string;
+  type: 'patrol' | 'command' | 'system';
+  message: string;
+}
+
+const logs: PatrolLogEntry[] = [];
+function pushLog(type: PatrolLogEntry['type'], message: string): void {
+  logs.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    type,
+    message,
+  });
+  if (logs.length > 30) logs.length = 30;
+}
+
+async function buildState(lastPatrolAt: string | null) {
+  const agents: Record<AgentId, AgentSnapshot> = scanAllAgents({
+    claudeDir: CLAUDE_PROJECTS_DIR,
+    codexDir: CODEX_SESSIONS_DIR,
+    geminiDir: GEMINI_AGY_DIR,
+  });
+
+  // Enrich Gemini status directly from Antigravity official local ConversationService if available!
+  const convs = await listAntigravityConversations({
+    lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+    csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
+  });
+  if (convs && convs.length > 0) {
+    const top = convs[0];
+    agents.gemini = {
+      id: 'gemini',
+      name: 'Gemini',
+      status: top.running ? 'working' : 'done',
+      summary: `${top.title.slice(0, 28)}`,
+      project: 'Antigravity',
+      updatedAt: top.updatedAt ?? new Date().toISOString(),
+      confidence: 'high',
+      evidence: '直连 Antigravity ConversationService',
+      activeSessions: convs.length,
+    };
+  }
+
+  return {
+    desktopOnline: true,
+    desktopLastSeen: new Date().toISOString(),
+    lastPatrolAt,
+    agents,
+    logs: [...logs],
+  };
+}
+
+function connect(): void {
+  if (!RELAY_WS_URL || !AGENT_TOKEN) {
+    console.error('[desktop-agent] 请先设置 RELAY_WS_URL 和 AGENT_TOKEN 环境变量');
+    process.exit(1);
+  }
+
+  const wsUrl = `${RELAY_WS_URL}${RELAY_WS_URL.includes('?') ? '&' : '?'}token=${encodeURIComponent(AGENT_TOKEN)}`;
+  console.log('[desktop-agent] 正在连接中转服务...');
+  const ws = new WebSocket(wsUrl);
+  let heartbeat: NodeJS.Timeout | null = null;
+  let statusWatcher: NodeJS.Timeout | null = null;
+  const prevStatuses: Partial<Record<AgentId, string>> = {};
+
+  ws.on('open', async () => {
+    console.log('[desktop-agent] 已上线并连接中转服务');
+    pushLog('system', '电脑代理已上线');
+    const initial = await buildState(null);
+    (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
+      prevStatuses[id] = initial.agents[id].status;
+    });
+    ws.send(JSON.stringify({ type: 'state_update', requestId: null, state: initial }));
+
+    heartbeat = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+      }
+    }, 25_000);
+
+    // Silent 15s status watcher: notifies phone when any AI finishes, waits for approval, or hits quota!
+    statusWatcher = setInterval(async () => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const next = await buildState(new Date().toISOString());
+      let changed = false;
+      for (const id of ['gemini', 'claude', 'gpt'] as AgentId[]) {
+        const before = prevStatuses[id];
+        const after = next.agents[id].status;
+        if (before && before !== after) {
+          changed = true;
+          prevStatuses[id] = after;
+          const name = next.agents[id].name;
+          if (before === 'working' && after === 'done') {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_event',
+                agentId: id,
+                title: `✨ ${name} 干完活啦！`,
+                body: `${next.agents[id].summary}`,
+              })
+            );
+          } else if (after === 'waiting_approval') {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_event',
+                agentId: id,
+                title: `🌻 ${name} 正在等你批准`,
+                body: `${next.agents[id].summary}`,
+              })
+            );
+          } else if (after === 'quota_exhausted') {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_event',
+                agentId: id,
+                title: `😵 ${name} 额度耗尽昏倒了`,
+                body: `${next.agents[id].summary}`,
+              })
+            );
+          }
+        }
+      }
+      if (changed) {
+        ws.send(JSON.stringify({ type: 'state_update', requestId: null, state: next }));
+      }
+    }, 15_000);
+  });
+
+  ws.on('message', async (raw) => {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'patrol_request') {
+      const nowIso = new Date().toISOString();
+      pushLog('patrol', '收到手机端刷新请求，已更新三姐妹状态');
+      const state = await buildState(nowIso);
+      ws.send(JSON.stringify({ type: 'state_update', requestId: msg.requestId ?? null, state }));
+      return;
+    }
+
+    if (msg.type === 'list_conversations') {
+      const convs =
+        (await listAntigravityConversations(
+          {
+            lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+            csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
+          },
+          15
+        )) ?? [];
+      ws.send(
+        JSON.stringify({
+          type: 'conversations_list',
+          requestId: msg.requestId ?? null,
+          conversations: convs,
+        })
+      );
+      return;
+    }
+
+    if (msg.type === 'get_transcript') {
+      const cid = String(msg.conversationId ?? '');
+      const messages = readLocalTranscript(cid);
+      ws.send(
+        JSON.stringify({
+          type: 'transcript_result',
+          requestId: msg.requestId ?? null,
+          conversationId: cid,
+          messages,
+        })
+      );
+      return;
+    }
+
+    if (msg.type === 'antigravity_command') {
+      const prompt = String(msg.prompt ?? '').trim();
+      const title = String(msg.title ?? '手机远程指令');
+      if (!prompt) return;
+
+      pushLog('command', `向 Antigravity 下发指令：${prompt.slice(0, 40)}`);
+      const res = await dispatchToAntigravity(
+        {
+          lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+          csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
+          projectId: process.env.ANTIGRAVITY_PROJECT_ID,
+        },
+        prompt,
+        title
+      );
+      ws.send(
+        JSON.stringify({
+          type: 'command_result',
+          requestId: msg.requestId ?? null,
+          ...res,
+        })
+      );
+      ws.send(JSON.stringify({ type: 'state_update', requestId: null, state: await buildState(new Date().toISOString()) }));
+    }
+  });
+
+  ws.on('close', () => {
+    if (heartbeat) clearInterval(heartbeat);
+    if (statusWatcher) clearInterval(statusWatcher);
+    console.log('[desktop-agent] 连接断开，5 秒后自动重连...');
+    setTimeout(connect, 5000);
+  });
+
+  ws.on('error', (err) => {
+    console.error('[desktop-agent] WebSocket 错误:', err.message);
+  });
+}
+
+connect();
