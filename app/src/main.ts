@@ -1,5 +1,6 @@
 import './styles.css';
 import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { OfficeScene, type SisterAnimState } from './officeScene';
 import { RelayClient, type ConversationItem, type TranscriptItem } from './relayClient';
@@ -67,6 +68,45 @@ const MODEL_OPTIONS = [
   { id: 'Claude Sonnet 5.5', label: 'Claude Sonnet 5.5', tier: 'Medium', icon: '✳' },
 ];
 
+let lastRenderedMsgSig = '';
+
+function renderChatMessagesOnly(): void {
+  const scroll = document.getElementById('chat-scroll');
+  if (!scroll) return;
+  const sig = `${activeMessages.length}:${activeMessages[activeMessages.length - 1]?.text.slice(-30) ?? ''}:${isAiWorking ? 1 : 0}`;
+  if (sig === lastRenderedMsgSig) return;
+  lastRenderedMsgSig = sig;
+
+  scroll.innerHTML = `
+    ${
+      activeMessages.length === 0
+        ? '<div style="margin:auto;text-align:center;color:#70757a;font-size:13.5px;padding:24px;">Ask anything, @ to mention, / for actions ✨</div>'
+        : activeMessages
+            .map((m, idx) =>
+              m.role === 'user'
+                ? `<div class="ag-msg-user">${esc(m.text)}</div>`
+                : `<div class="ag-msg-ai">
+                    <div>${renderMarkdown(m.text)}</div>
+                    <div class="ag-msg-actions">
+                      <button class="ag-copy-btn" data-copy-idx="${idx}" title="复制">📋 复制</button>
+                    </div>
+                  </div>`
+            )
+            .join('')
+    }
+    ${isAiWorking ? '<div class="ag-working">Working…</div>' : ''}
+  `;
+  scroll.querySelectorAll<HTMLButtonElement>('[data-copy-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const msg = activeMessages[Number(btn.dataset.copyIdx)];
+      if (msg) {
+        void navigator.clipboard?.writeText(msg.text);
+        showToast('已复制回复内容');
+      }
+    });
+  });
+  scroll.scrollTop = scroll.scrollHeight;
+}
 function renderMarkdown(raw: string): string {
   const escaped = esc(raw);
   // Fenced code blocks
@@ -671,7 +711,8 @@ function renderDrawerBody(): void {
       }
       isAiWorking = true;
       showModelPicker = false;
-      renderDrawerBody();
+      input.value = '';
+      renderChatMessagesOnly();
       showMegaphoneBroadcast(text);
 
       const lower = text.toLowerCase();
@@ -851,7 +892,21 @@ function render(): void {
     }
   };
 
-  document.getElementById('btn-remote')!.addEventListener('click', () => toggleDrawer(true));
+  const openOfficialAntigravity = async () => {
+    try {
+      await Browser.open({
+        url: 'https://antigravity.google.com',
+        toolbarColor: '#144a39',
+        presentationStyle: 'popover',
+      });
+    } catch {
+      window.open('https://antigravity.google.com', '_blank', 'noopener');
+    }
+  };
+
+  document.getElementById('btn-remote')!.addEventListener('click', () => {
+    void openOfficialAntigravity();
+  });
   document.getElementById('btn-settings')!.addEventListener('click', () => openSettingsModal());
   const settingsModal = document.getElementById('settings-modal')!;
   document.getElementById('btn-close-settings')!.addEventListener('click', () => settingsModal.classList.remove('open'));
@@ -861,7 +916,7 @@ function render(): void {
   });
   document.getElementById('done-banner')!.addEventListener('click', () => {
     document.getElementById('done-banner')!.classList.remove('show');
-    toggleDrawer(true);
+    void openOfficialAntigravity();
   });
   document.getElementById('btn-close-drawer')!.addEventListener('click', () => toggleDrawer(false));
   drawer.addEventListener('click', (e) => {
@@ -994,7 +1049,11 @@ async function bootstrap(): Promise<void> {
     (cid, messages) => {
       if (activeConvId && cid && cid !== activeConvId) return;
       activeMessages = messages;
-      if (drawerOpen && drawerView === 'chat') renderDrawerBody();
+      if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
+        isAiWorking = false;
+      }
+      // ONLY update the message list DOM — NEVER destroy #chat-input / Android IME!
+      if (drawerOpen && drawerView === 'chat') renderChatMessagesOnly();
     }
   );
 
