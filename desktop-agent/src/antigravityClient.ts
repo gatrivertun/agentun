@@ -62,6 +62,12 @@ export interface TranscriptMessage {
   timestamp?: string;
 }
 
+function cleanUserPrompt(raw: string): string {
+  const m = raw.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
+  if (m && m[1]) return m[1].trim();
+  return raw.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, '').trim();
+}
+
 /**
  * Reads recent readable user/assistant messages from Antigravity's local transcript.jsonl
  * so the mobile app can browse past conversation history just like an official mobile client.
@@ -69,7 +75,7 @@ export interface TranscriptMessage {
 export function readLocalTranscript(
   conversationId: string,
   brainRoot = 'C:\\Users\\59808\\.gemini\\antigravity\\brain',
-  maxMessages = 30
+  maxMessages = 40
 ): TranscriptMessage[] {
   if (!conversationId || /[\\/]/.test(conversationId)) return [];
   const filePath = path.join(brainRoot, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
@@ -82,13 +88,26 @@ export function readLocalTranscript(
     for (const line of lines) {
       try {
         const obj = JSON.parse(line) as Record<string, unknown>;
-        const roleRaw = String(obj.role ?? obj.type ?? '').toLowerCase();
-        const text = String(obj.text ?? obj.content ?? obj.message ?? '').trim();
-        if (!text) continue;
-        if (roleRaw.includes('user')) {
-          msgs.push({ role: 'user', text: text.slice(0, 600), timestamp: obj.timestamp as string | undefined });
-        } else if (roleRaw.includes('model') || roleRaw.includes('assistant')) {
-          msgs.push({ role: 'assistant', text: text.slice(0, 600), timestamp: obj.timestamp as string | undefined });
+        const type = String(obj.type ?? '').toUpperCase();
+        const source = String(obj.source ?? '').toUpperCase();
+        const content = String(obj.content ?? obj.text ?? obj.message ?? '').trim();
+        if (!content) continue;
+
+        if (type === 'USER_INPUT' || source === 'USER_EXPLICIT') {
+          const cleaned = cleanUserPrompt(content);
+          if (cleaned) {
+            msgs.push({
+              role: 'user',
+              text: cleaned.slice(0, 1500),
+              timestamp: (obj.created_at ?? obj.timestamp) as string | undefined,
+            });
+          }
+        } else if (type === 'PLANNER_RESPONSE' && source === 'MODEL') {
+          msgs.push({
+            role: 'assistant',
+            text: content.slice(0, 2000),
+            timestamp: (obj.created_at ?? obj.timestamp) as string | undefined,
+          });
         }
       } catch {
         // skip malformed line

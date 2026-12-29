@@ -57,6 +57,10 @@ let relay: RelayClient;
 let settings = loadSettings();
 let latestState: MonitorState | null = null;
 let isRelayOnline = false;
+let isConnecting = false;
+let connectTimeoutTimer: number | null = null;
+let chatPollTimer: number | null = null;
+let pendingAttachmentName = '';
 let conversations: ConversationItem[] = [];
 let activeConvId = '';
 let toastTimer: number | null = null;
@@ -170,11 +174,15 @@ function openSettingsModal(): void {
       <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三兄弟额度总览（5小时 / 每周 / 重置时间）</div>
       ${(['gemini', 'claude', 'gpt'] as AgentId[]).map(renderQuotaCard).join('')}
 
-      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔗 家里电脑远程连接（${isOnline ? '🟢 在线' : '⚪ 未连接'}）</div>
+      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔗 家里电脑远程连接（${
+        isOnline ? '🟢 已连接' : isConnecting ? '🔄 正在连接中...' : '⚪ 未连接'
+      }）</div>
       <div style="display:flex;flex-direction:column;gap:6px;background:#fff;border:1.5px solid #eadcc9;border-radius:14px;padding:10px 12px;">
-        <input id="set-url" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${settings.relayUrl}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
-        <input id="set-token" type="password" placeholder="安全密钥 (Mobile Token)" value="${settings.mobileToken}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
-        <button id="btn-set-save" class="act-chip primary" style="width:100%;">保存并自动连接</button>
+        <input id="set-url" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${esc(settings.relayUrl)}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
+        <input id="set-token" type="password" placeholder="安全密钥 (Mobile Token)" value="${esc(settings.mobileToken)}" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:8px 10px;font-size:12px;" />
+        <button id="btn-set-save" class="act-chip primary" style="width:100%;">${
+          isConnecting ? '🔄 正在握手连接家里电脑...' : isOnline ? '🟢 已连接 · 重新连接' : '⚡ 连接家里电脑'
+        }</button>
       </div>
 
       <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔔 提醒通知开关</div>
@@ -195,9 +203,17 @@ function openSettingsModal(): void {
       mobileToken: (document.getElementById('set-token') as HTMLInputElement).value.trim(),
     };
     saveSettings(settings);
+    isConnecting = true;
+    openSettingsModal();
     relay.updateSettings(settings);
-    showToast('✅ 连接配置已保存');
-    modal.classList.remove('open');
+    if (connectTimeoutTimer) window.clearTimeout(connectTimeoutTimer);
+    connectTimeoutTimer = window.setTimeout(() => {
+      if (!isRelayOnline) {
+        isConnecting = false;
+        showToast('🔴 连接超时，请检查网络或中转密钥');
+        if (modal.classList.contains('open')) openSettingsModal();
+      }
+    }, 8000);
   });
 
   const bindToggle = (elId: string, key: keyof NotifyPrefs) => {
@@ -484,18 +500,39 @@ function renderDrawerBody(): void {
                 .join('')
         }
       </div>
-      <div style="display:flex;gap:6px;margin-top:4px;">
+      ${
+        pendingAttachmentName
+          ? `<div style="font-size:11px;color:#144a39;background:#eaf5ef;padding:4px 10px;border-radius:10px;margin-top:4px;display:flex;justify-content:space-between;align-items:center;"><span>📎 已选附件：${esc(pendingAttachmentName)}</span><button id="btn-clear-att" style="border:none;background:transparent;color:#144a39;font-weight:900;cursor:pointer;">✕</button></div>`
+          : ''
+      }
+      <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
+        <label for="chat-file" style="width:36px;height:36px;border-radius:12px;border:1.5px solid #e5d2ba;background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer;flex-shrink:0;" title="上传图片或附件">📎</label>
+        <input id="chat-file" type="file" accept="image/*,*/*" style="display:none;" />
         <input id="chat-input" type="text" placeholder="给 Antigravity 发消息..." style="flex:1;border:1.5px solid #e5d2ba;border-radius:14px;padding:9px 12px;font-size:13px;background:#fff;color:#3b2a1e;outline:none;" />
-        <button id="btn-chat-send" style="border:none;border-radius:14px;background:#4a3525;color:#fff8ee;font-size:12px;font-weight:800;padding:0 15px;cursor:pointer;">发送</button>
+        <button id="btn-chat-send" style="border:none;border-radius:14px;background:#4a3525;color:#fff8ee;font-size:12px;font-weight:800;padding:10px 15px;cursor:pointer;">发送</button>
       </div>
     `;
     const scroll = document.getElementById('chat-scroll');
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
 
+    document.getElementById('btn-clear-att')?.addEventListener('click', () => {
+      pendingAttachmentName = '';
+      renderDrawerBody();
+    });
+    document.getElementById('chat-file')?.addEventListener('change', (e) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (f) {
+        pendingAttachmentName = f.name;
+        renderDrawerBody();
+      }
+    });
+
     document.getElementById('btn-chat-send')!.addEventListener('click', () => {
       const input = document.getElementById('chat-input') as HTMLInputElement;
-      const text = input.value.trim();
-      if (!text) return;
+      const rawText = input.value.trim();
+      if (!rawText && !pendingAttachmentName) return;
+      const text = pendingAttachmentName ? `${rawText}\n[附件: ${pendingAttachmentName}]`.trim() : rawText;
+      pendingAttachmentName = '';
       const ok = relay.sendAntigravityCommand(text);
       activeMessages.push({ role: 'user', text });
       if (!ok) {
@@ -504,10 +541,8 @@ function renderDrawerBody(): void {
         return;
       }
       activeMessages.push({ role: 'assistant', text: '✨ 已发送给家里的 Antigravity 主控，正在执行中...' });
-      // Close drawer & play the studio megaphone broadcast ONLY when actually sent!
-      const drawerEl = document.getElementById('drawer');
-      if (drawerEl) drawerEl.classList.remove('open');
-      drawerOpen = false;
+      // Stay inside the chat drawer until the user manually closes it!
+      renderDrawerBody();
       showMegaphoneBroadcast(text);
 
       const lower = text.toLowerCase();
@@ -773,7 +808,18 @@ async function bootstrap(): Promise<void> {
     },
     (msg) => showToast(msg),
     (connState) => {
+      const wasOnline = isRelayOnline;
       isRelayOnline = connState === 'online';
+      if (isRelayOnline) {
+        isConnecting = false;
+        if (connectTimeoutTimer) {
+          window.clearTimeout(connectTimeoutTimer);
+          connectTimeoutTimer = null;
+        }
+        if (!wasOnline) showToast('🟢 已成功连接家里电脑！');
+        const sm = document.getElementById('settings-modal');
+        if (sm?.classList.contains('open')) openSettingsModal();
+      }
     },
     (items) => {
       conversations = items;

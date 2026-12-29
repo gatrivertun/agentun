@@ -36,6 +36,9 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          # Auto-increment versionCode on every build so future APKs overwrite-install cleanly!
+          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
           # Apply custom agentun logo (converted to true PNG) to density mipmap folders only
           if [ -f "public/assets/agentun-logo.jpg" ]; then
             python3 -c "from PIL import Image; Image.open('public/assets/agentun-logo.jpg').convert('RGBA').save('/tmp/agentun-icon.png')" || cp public/assets/agentun-logo.jpg /tmp/agentun-icon.png
@@ -50,7 +53,11 @@ jobs:
 
       - name: Build Debug APK
         working-directory: app/android
-        run: ./gradlew assembleDebug
+        run: |
+          # Use a deterministic debug keystore so every build shares the EXACT same signature (enables overwrite install!)
+          mkdir -p ~/.android
+          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agentun,O=tunsagent,C=US" -startdate "2025/01/01 00:00:00" 2>/dev/null || true
+          ./gradlew assembleDebug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

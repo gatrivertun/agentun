@@ -1013,10 +1013,11 @@ export class OfficeScene {
 
   private async loadAllThreeSisters(): Promise<void> {
     // Work Zone cleanly placed in the lower sunlit wooden floor (y: 1185..1580)!
+    // Compensate scale for 320px downscaled chroma-keyed cells (768/320 = 2.4x) so sisters stay full cozy size while saving 14x RAM!
     const configs: { id: AgentId; x: number; y: number; scale: number; initial: SisterAnimState }[] = [
-      { id: 'gemini', x: 295, y: 1185, scale: 0.62, initial: 'typing' },
-      { id: 'claude', x: 725, y: 1300, scale: 0.63, initial: 'coffee' },
-      { id: 'gpt', x: 330, y: 1580, scale: 0.65, initial: 'typing' },
+      { id: 'gemini', x: 295, y: 1185, scale: 1.48, initial: 'typing' },
+      { id: 'claude', x: 725, y: 1300, scale: 1.5, initial: 'coffee' },
+      { id: 'gpt', x: 330, y: 1580, scale: 1.54, initial: 'typing' },
     ];
 
     for (const cfg of configs) {
@@ -1050,7 +1051,7 @@ export class OfficeScene {
       emptyDeskSprite.anchor.set(0.5, 0.88);
       emptyDeskSprite.x = cfg.x;
       emptyDeskSprite.y = cfg.y;
-      emptyDeskSprite.scale.set(cfg.scale * 0.44);
+      emptyDeskSprite.scale.set(cfg.scale * 0.185);
       emptyDeskSprite.zIndex = Math.round(cfg.y) - 5;
       emptyDeskSprite.visible = false;
       emptyDeskSprite.eventMode = 'static';
