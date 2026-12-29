@@ -299,12 +299,19 @@ jobs:
           ''')
           PY
 
+      - name: Restore Permanent Debug Keystore (Enables Overwrite Updates!)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: agentun-permanent-debug-keystore-v1
+
       - name: Build Debug APK
         working-directory: app/android
         run: |
-          # Use a deterministic debug keystore so every build shares the EXACT same signature (enables overwrite install!)
           mkdir -p ~/.android
-          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agentun,O=tunsagent,C=US" -startdate "2025/01/01 00:00:00" 2>/dev/null || true
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agentun,O=tunsagent,C=US"
+          fi
           ./gradlew assembleDebug
 
       - name: Upload APK Artifact
