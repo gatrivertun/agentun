@@ -803,21 +803,9 @@ async function bootstrap(): Promise<void> {
 
   relay.connect();
 
-  // Register native Android FCM push token so the APK receives background notifications independently!
-  try {
-    const perm = await PushNotifications.requestPermissions();
-    if (perm.receive === 'granted') {
-      await PushNotifications.register();
-      PushNotifications.addListener('registration', (token) => {
-        relay.registerPushToken(token.value);
-      });
-      PushNotifications.addListener('pushNotificationReceived', (notif) => {
-        showToast(`${notif.title ?? '工作室提醒'} ${notif.body ?? ''}`.trim());
-      });
-    }
-  } catch {
-    // Non-Capacitor web browser environment
-  }
+  // Note: Only enable native FCM PushNotifications.register() after android/app/google-services.json
+  // is bundled; calling register() without FirebaseApp initialized throws an uncaught native crash on Android!
+  void PushNotifications;
 }
 
 bootstrap();
