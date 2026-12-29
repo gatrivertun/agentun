@@ -1,6 +1,7 @@
 import './styles.css';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { OfficeScene, type SisterAnimState } from './officeScene';
 import { RelayClient, type ConversationItem, type TranscriptItem } from './relayClient';
@@ -179,13 +180,33 @@ function savePrefs(p: NotifyPrefs): void {
   }
 }
 
+let notifSeq = 100;
+function sendSystemNotification(title: string, body: string): void {
+  try {
+    void LocalNotifications.schedule({
+      notifications: [
+        {
+          id: ++notifSeq,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 100) },
+          sound: undefined,
+        },
+      ],
+    }).catch(() => {});
+  } catch {
+    // Web browser fallback
+  }
+}
+
 function showDoneBanner(id: AgentId, summary?: string): void {
   if (!notifyPrefs.onDone) return;
+  const profile = AGENT_PROFILES[id];
+  sendSystemNotification(`✅ ${profile.displayName} 干完活啦`, summary || '任务已完成并提交，点击查看结果');
   const banner = document.getElementById('done-banner');
   const title = document.getElementById('done-title');
   const desc = document.getElementById('done-desc');
   if (!banner || !title || !desc) return;
-  const profile = AGENT_PROFILES[id];
   const badge = AGENT_BADGE[id];
   title.textContent = `${badge.icon} ${profile.displayName} 干完活啦！`;
   desc.textContent = summary || '任务已完成并提交，点击查看最新对话结果 ✨';
@@ -992,6 +1013,7 @@ async function bootstrap(): Promise<void> {
         if (prevStatus === 'quota_exhausted' && nextSnap.status !== 'quota_exhausted') {
           if (notifyPrefs.onQuotaRecovery) {
             showToast(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`);
+            sendSystemNotification(`⚡ ${pName} 额度已恢复`, '5 小时限额已重置，可以继续干活啦 ✨');
             enqueueDialogue(id, `老大！我的额度恢复啦，随时可以开工 ✨`, 'high');
             try {
               navigator.vibrate?.(45);
@@ -1002,10 +1024,15 @@ async function bootstrap(): Promise<void> {
         } else if (prevStatus && prevStatus !== 'quota_exhausted' && nextSnap.status === 'quota_exhausted') {
           if (notifyPrefs.onQuota) {
             showToast(`🔴 ${pName} 5h 额度已达上限`);
+            sendSystemNotification(
+              `🔴 ${pName} 额度已达上限`,
+              nextSnap.quota?.resetAt ? `预计 ${nextSnap.quota.resetAt} 恢复` : '等待下一周期重置'
+            );
           }
         } else if (prevStatus && prevStatus !== 'waiting_approval' && nextSnap.status === 'waiting_approval') {
           if (notifyPrefs.onApproval) {
             showToast(`✋ ${pName} 正在等你审批确认`);
+            sendSystemNotification(`✋ ${pName} 正在等你审批`, nextSnap.summary || '请打开主控确认操作');
           }
         }
         if (prevStatus && prevStatus !== 'working' && nextSnap.status === 'working') {
@@ -1098,8 +1125,12 @@ async function bootstrap(): Promise<void> {
 
   relay.connect();
 
-  // Note: Only enable native FCM PushNotifications.register() after android/app/google-services.json
-  // is bundled; calling register() without FirebaseApp initialized throws an uncaught native crash on Android!
+  // Request Google-free local notification permission cleanly (never crashes without Firebase!)
+  try {
+    void LocalNotifications.requestPermissions().catch(() => {});
+  } catch {
+    // Web browser environment
+  }
   void PushNotifications;
 }
 
