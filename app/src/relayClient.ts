@@ -22,6 +22,7 @@ type TranscriptHandler = (conversationId: string, messages: TranscriptItem[]) =>
 export class RelayClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
   private settings: RelaySettings;
   private onState: StateHandler;
   private onToast: ToastHandler;
@@ -71,6 +72,12 @@ export class RelayClient {
 
     this.ws.onopen = () => {
       this.onConn('relay_only');
+      if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = window.setInterval(() => {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+        }
+      }, 20_000);
     };
 
     this.ws.onmessage = (event) => {
@@ -103,6 +110,10 @@ export class RelayClient {
     };
 
     this.ws.onclose = () => {
+      if (this.heartbeatTimer !== null) {
+        window.clearInterval(this.heartbeatTimer);
+        this.heartbeatTimer = null;
+      }
       this.onConn('offline');
       this.scheduleReconnect();
     };
@@ -113,6 +124,10 @@ export class RelayClient {
   }
 
   public disconnect(): void {
+    if (this.heartbeatTimer !== null) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
