@@ -2,8 +2,60 @@ export interface Env {
   MONITOR_HUB: DurableObjectNamespace;
   MOBILE_TOKEN: string;
   AGENT_TOKEN: string;
-  FCM_SERVER_URL?: string;  // Optional: Firebase FCM v1 endpoint
-  FCM_BEARER_TOKEN?: string;
+  FCM_PROJECT_ID?: string;
+  FCM_CLIENT_EMAIL?: string;
+  FCM_PRIVATE_KEY?: string;
+}
+
+function base64UrlEncode(input: Uint8Array | string): string {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function getFcmAccessToken(env: Env): Promise<string | null> {
+  if (!env.FCM_CLIENT_EMAIL || !env.FCM_PRIVATE_KEY || !env.FCM_PROJECT_ID) return null;
+  try {
+    const pem = env.FCM_PRIVATE_KEY.replace(/\\n/g, '\n')
+      .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+      .replace(/-----END PRIVATE KEY-----/g, '')
+      .replace(/\s+/g, '');
+    const keyBytes = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+    const cryptoKey = await crypto.subtle.importKey(
+      'pkcs8',
+      keyBytes,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claim = base64UrlEncode(
+      JSON.stringify({
+        iss: env.FCM_CLIENT_EMAIL,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: 'https://oauth2.googleapis.com/token',
+        iat: now,
+        exp: now + 3600,
+      })
+    );
+    const unsigned = `${header}.${claim}`;
+    const sig = new Uint8Array(
+      await crypto.subtle.sign('RSASSA-PKCS1-v1_5', cryptoKey, new TextEncoder().encode(unsigned))
+    );
+    const jwt = `${unsigned}.${base64UrlEncode(sig)}`;
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { access_token?: string };
+    return data.access_token ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export default {
@@ -12,6 +64,22 @@ export default {
 
     if (url.pathname === '/health') {
       return Response.json({ ok: true, service: 'tunsagent-relay' });
+    }
+
+    // Direct Antigravity task-complete notification endpoint: POST /notify
+    if (url.pathname === '/notify' && request.method === 'POST') {
+      const token = (
+        url.searchParams.get('token') ||
+        request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
+        ''
+      ).trim();
+      const expected = (env.AGENT_TOKEN || '').trim();
+      if (!expected || token !== expected) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      const id = env.MONITOR_HUB.idFromName('singleton-monitor');
+      const stub = env.MONITOR_HUB.get(id);
+      return stub.fetch(new Request(request.url, request));
     }
 
     if (url.pathname === '/ws/mobile' || url.pathname === '/ws/desktop') {
@@ -58,6 +126,23 @@ export class MonitorHub {
     }
 
     const url = new URL(request.url);
+    if (url.pathname === '/notify' && request.method === 'POST') {
+      try {
+        const body = (await request.json()) as { title?: string; body?: string };
+        const title = String(body.title ?? '✅ Antigravity 任务已完成');
+        const text = String(body.body ?? '你的任务已全部处理完毕，点击查看结果 ✨');
+        const fcmResult = await this.sendFcmPush(title, text);
+        const seq = ++this.eventSeq;
+        const enriched = { type: 'agent_event', title, body: text, seq };
+        this.recentEvents.push({ seq, event: enriched });
+        if (this.recentEvents.length > 50) this.recentEvents.shift();
+        this.broadcastToMobiles(enriched);
+        return Response.json({ ok: true, fcm: fcmResult, seq });
+      } catch (err) {
+        return Response.json({ ok: false, error: String(err) }, { status: 400 });
+      }
+    }
+
     const role = url.searchParams.get('role');
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -166,25 +251,9 @@ export class MonitorHub {
       this.recentEvents.push({ seq, event: enriched });
       if (this.recentEvents.length > 50) this.recentEvents.shift();
       this.broadcastToMobiles(enriched);
-      // Native independent APK push via Firebase FCM (no extra 3rd-party app needed!)
-      const fcmToken = (await this.state.storage.get<string>('fcm_token')) ?? '';
-      if (fcmToken && this.env.FCM_SERVER_URL && this.env.FCM_BEARER_TOKEN) {
-        const title = String(msg.title ?? '三姐妹工作室提醒');
-        const body = String(msg.body ?? '状态已更新');
-        fetch(this.env.FCM_SERVER_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.env.FCM_BEARER_TOKEN}`,
-          },
-          body: JSON.stringify({
-            message: {
-              token: fcmToken,
-              notification: { title, body },
-            },
-          }),
-        }).catch(() => {});
-      }
+      const title = String(msg.title ?? '三姐妹工作室提醒');
+      const body = String(msg.body ?? '状态已更新');
+      void this.sendFcmPush(title, body);
       return;
     }
 
@@ -269,6 +338,29 @@ export class MonitorHub {
     for (const sock of this.mobileSockets) {
       this.safeSend(sock, payload);
     }
+  }
+
+  private async sendFcmPush(title: string, body: string): Promise<{ sent: boolean; reason?: string }> {
+    const fcmToken = (await this.state.storage.get<string>('fcm_token')) ?? '';
+    if (!fcmToken) return { sent: false, reason: 'no_fcm_token' };
+    const accessToken = await getFcmAccessToken(this.env);
+    if (!accessToken || !this.env.FCM_PROJECT_ID) return { sent: false, reason: 'fcm_not_configured' };
+    const endpoint = `https://fcm.googleapis.com/v1/projects/${this.env.FCM_PROJECT_ID}/messages:send`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        message: {
+          token: fcmToken,
+          notification: { title, body },
+          android: { priority: 'HIGH', notification: { channel_id: 'agentun_alerts' } },
+        },
+      }),
+    });
+    return { sent: res.ok, reason: res.ok ? 'ok' : `http_${res.status}` };
   }
 
   private safeSend(sock: WebSocket, payload: unknown): void {

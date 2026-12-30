@@ -1160,9 +1160,25 @@ async function bootstrap(): Promise<void> {
     // Web browser environment
   }
 
-  // Create HIGH-importance Android NotificationChannel & request permission cleanly!
+  // Create HIGH-importance Android NotificationChannel & register native Firebase FCM push token!
   void initNotificationChannel();
-  void PushNotifications;
+  try {
+    void PushNotifications.requestPermissions()
+      .then((perm) => {
+        if (perm.receive === 'granted') {
+          void PushNotifications.register();
+        }
+      })
+      .catch(() => {});
+    void PushNotifications.addListener('registration', (token) => {
+      relay.registerPushToken(token.value);
+    }).catch(() => {});
+    void PushNotifications.addListener('pushNotificationReceived', (notif) => {
+      showToast(`${notif.title ?? '工作室提醒'} ${notif.body ?? ''}`.trim());
+    }).catch(() => {});
+  } catch {
+    // Web browser environment
+  }
 }
 
 bootstrap();

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "921201283751",
+    "project_id": "agentun",
+    "storage_bucket": "agentun.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:921201283751:android:0582eeca87ed8e87f44182",
+        "android_client_info": {
+          "package_name": "com.tunsagent.agentun"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD6FOj-Velv79YWLJx2EyBC2N7SXLwM4Ac"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

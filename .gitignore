@@ -6,6 +6,7 @@ dist/
 *.apk
 *.env
 desktop-agent/.env
+*firebase-adminsdk*.json
 mobile-uploads/
 _hunyuan_info.json
 .DS_Store
