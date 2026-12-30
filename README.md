@@ -3,11 +3,10 @@
 > **把你电脑后台默默干活的 Claude Code、Codex (GPT) 和 Antigravity (Gemini)，变成住在阳光工作室里的三位二次元姐妹！**
 
 不管你是在通勤、出门逛街还是跨国出差，打开手机上的 **`agentun`**，就能随时推开工作室的门：
-- **实时状态驱动动画**：谁在电脑上敲代码、谁干完活去接咖啡、谁闲着在打游戏/看书/躺沙发/上跑步机/撸橘猫，全由你电脑上真实的 CLI 日志驱动，0 额外大模型 Token 消耗；
-- **双热区交互**：轻点**电脑显示器**直接实时窥屏（查看当前项目与工作摘要），轻点**人物/空工位**手动切换姿势或派她起身去玩；
-- **130+ 条中文人设内心戏 & 互怼小剧场**：高冷傲娇白龙娘（GPT）、优雅大小姐（Claude）、活力星空猫娘（Gemini）头顶淡色气泡随走动实时跟随；
-- **零谷歌框架依赖的原生通知**：干活完成、等待审批、5 小时限额耗尽/恢复，全部支持 Android 原生系统通知栏提醒（国内无 GMS 手机与海外手机 100% 通用）；
-- **一键滑出官方 Antigravity 主控**：点右下角 **`⚡ 主控`** 通过深森林绿顶栏 Chrome Custom Tabs 无缝滑出官方 `antigravity.google.com`，共享手机登录态，100% 支持续聊、传图片附件、切模型与 Review 代码。
+- **实时状态驱动动画**：当前开箱支持 **Antigravity（主控）+ Claude Code / Codex (GPT) / Antigravity (Gemini)**，谁在电脑上敲代码、谁干完活去接咖啡、谁闲着在打游戏/看书/躺沙发/上跑步机/撸橘猫，全由真实本地日志驱动，0 额外大模型 Token 消耗；
+- **系统级锁屏强提醒（Firebase FCM v1）**：支持 Antigravity 整轮完工主动调 `POST /notify` 触发 **Firebase FCM 最高优先级推送**（带响铃、震动、顶部横幅，App 切后台/锁屏也能 1 秒必达）；
+- **一键滑出官方 Antigravity 主控**：点右下角 **`⚡ 主控`** 通过深森林绿顶栏 Chrome Custom Tabs 无缝滑出官方 `antigravity.google.com`，共享手机登录态，100% 支持续聊、传图片附件、切模型与 Review 代码；
+- **插件式多工具扩展**：后续可轻松扩展接入 **Cursor / Windsurf / Gemini CLI / OpenCode / Aider** 等任意 AI 工具。
 
 ---
 
@@ -21,9 +20,20 @@
 2. 帮我在 relay/ 目录下安装依赖并登录/部署 Cloudflare Worker 免费版中转（wrangler.toml 已配置 new_sqlite_classes，适配免费套餐）；
 3. 自动生成两把随机密钥 MOBILE_TOKEN 和 AGENT_TOKEN，分别通过 wrangler secret put 写入 Cloudflare Worker；
 4. 在 desktop-agent/ 目录下生成 .env（写入 RELAY_WS_URL=wss://<你的worker域名>/ws/desktop 和 AGENT_TOKEN），安装依赖并启动 desktop-agent 守护进程，确认控制台打印「已上线并连接中转服务」；
-5. 检查 .github/workflows/build-apk.yml，提醒我推送到自己的 GitHub 仓库触发 Actions 云端打包，拿到 agentun-android-apk 里的 app-debug.apk；
-6. 最后把手机端需要填写的【中转地址 (wss://.../ws/mobile)】和【安全密钥 (MOBILE_TOKEN)】整理成两行发给我，我直接填进 App 左上角 ⚙️ 即可连上使用！
+5. 如需**锁屏强提醒推送（Firebase FCM v1）**：引导我在免费 Firebase 控制台创建 Android 应用（包名 `com.tunsagent.agentun`），下载 `google-services.json` 放进 `app/`，并把服务账号私钥 JSON 里的 `project_id` / `client_email` / `private_key` 分别写入 Cloudflare Secrets（`FCM_PROJECT_ID` / `FCM_CLIENT_EMAIL` / `FCM_PRIVATE_KEY`，注意私钥换行转成单行 `\n`）；
+6. 检查 `.github/workflows/build-apk.yml`，推送到我自己的 GitHub 仓库触发 Actions 云端打包，下载 `agentun-android-apk` 里的 `app-debug.apk`；
+7. 最后把手机端需要填写的【中转地址 (`wss://.../ws/mobile`)】和【安全密钥 (`MOBILE_TOKEN`)】发给我，填进 App 左上角 ⚙️ 即可连上；并用 `POST https://<你的worker域名>/notify?token=<AGENT_TOKEN>` 帮我实测一发锁屏推送！
 ```
+
+---
+
+## 🧩 支持的 AI 工具与扩展说明
+
+- **当前开箱支持**：
+  - 顶层主控：**Antigravity**（手机端一键内嵌官方移动端）
+  - 实时状态监控：**Claude Code CLI**、**OpenAI Codex CLI**、**Antigravity (Gemini)**
+- **如何接入你自己的其他 AI 工具（如 Cursor / Gemini CLI / OpenCode / Aider）**：
+  - 只需在 `desktop-agent/src/logScanner.ts` 中新增对应工具的本地日志目录扫描逻辑，即可无缝复用整套 Cloudflare 中转、窥屏、工作室动画与 FCM 锁屏推送！
 
 ---
 

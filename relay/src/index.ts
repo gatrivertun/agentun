@@ -14,8 +14,10 @@ function base64UrlEncode(input: Uint8Array | string): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function getFcmAccessToken(env: Env): Promise<string | null> {
-  if (!env.FCM_CLIENT_EMAIL || !env.FCM_PRIVATE_KEY || !env.FCM_PROJECT_ID) return null;
+async function getFcmAccessToken(env: Env): Promise<{ token: string | null; err?: string }> {
+  if (!env.FCM_CLIENT_EMAIL || !env.FCM_PRIVATE_KEY || !env.FCM_PROJECT_ID) {
+    return { token: null, err: 'missing_env' };
+  }
   try {
     const pem = env.FCM_PRIVATE_KEY.replace(/\\n/g, '\n')
       .replace(/-----BEGIN PRIVATE KEY-----/g, '')
@@ -33,7 +35,7 @@ async function getFcmAccessToken(env: Env): Promise<string | null> {
     const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
     const claim = base64UrlEncode(
       JSON.stringify({
-        iss: env.FCM_CLIENT_EMAIL,
+        iss: env.FCM_CLIENT_EMAIL.trim(),
         scope: 'https://www.googleapis.com/auth/firebase.messaging',
         aud: 'https://oauth2.googleapis.com/token',
         iat: now,
@@ -50,11 +52,11 @@ async function getFcmAccessToken(env: Env): Promise<string | null> {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { token: null, err: `oauth_${res.status}_${(await res.text()).slice(0, 120)}` };
     const data = (await res.json()) as { access_token?: string };
-    return data.access_token ?? null;
-  } catch {
-    return null;
+    return { token: data.access_token ?? null, err: data.access_token ? undefined : 'no_access_token' };
+  } catch (e) {
+    return { token: null, err: String(e) };
   }
 }
 
@@ -79,7 +81,7 @@ export default {
       }
       const id = env.MONITOR_HUB.idFromName('singleton-monitor');
       const stub = env.MONITOR_HUB.get(id);
-      return stub.fetch(new Request(request.url, request));
+      return stub.fetch(request);
     }
 
     if (url.pathname === '/ws/mobile' || url.pathname === '/ws/desktop') {
@@ -121,10 +123,6 @@ export class MonitorHub {
   }
 
   async fetch(request: Request): Promise<Response> {
-    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-      return new Response('Expected WebSocket', { status: 426 });
-    }
-
     const url = new URL(request.url);
     if (url.pathname === '/notify' && request.method === 'POST') {
       try {
@@ -141,6 +139,10 @@ export class MonitorHub {
       } catch (err) {
         return Response.json({ ok: false, error: String(err) }, { status: 400 });
       }
+    }
+
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket', { status: 426 });
     }
 
     const role = url.searchParams.get('role');
@@ -343,24 +345,33 @@ export class MonitorHub {
   private async sendFcmPush(title: string, body: string): Promise<{ sent: boolean; reason?: string }> {
     const fcmToken = (await this.state.storage.get<string>('fcm_token')) ?? '';
     if (!fcmToken) return { sent: false, reason: 'no_fcm_token' };
-    const accessToken = await getFcmAccessToken(this.env);
-    if (!accessToken || !this.env.FCM_PROJECT_ID) return { sent: false, reason: 'fcm_not_configured' };
-    const endpoint = `https://fcm.googleapis.com/v1/projects/${this.env.FCM_PROJECT_ID}/messages:send`;
+    const auth = await getFcmAccessToken(this.env);
+    if (!auth.token || !this.env.FCM_PROJECT_ID) return { sent: false, reason: auth.err || 'fcm_not_configured' };
+    const endpoint = `https://fcm.googleapis.com/v1/projects/${this.env.FCM_PROJECT_ID.trim()}/messages:send`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
+        Authorization: `Bearer ${auth.token}`,
       },
       body: JSON.stringify({
         message: {
           token: fcmToken,
           notification: { title, body },
-          android: { priority: 'HIGH', notification: { channel_id: 'agentun_alerts' } },
+          android: {
+            priority: 'HIGH',
+            notification: {
+              channel_id: 'agentun_alerts',
+              sound: 'default',
+              default_vibrate_timings: true,
+              notification_priority: 'PRIORITY_MAX',
+              visibility: 'PUBLIC',
+            },
+          },
         },
       }),
     });
-    return { sent: res.ok, reason: res.ok ? 'ok' : `http_${res.status}` };
+    return { sent: res.ok, reason: res.ok ? 'ok' : `http_${res.status}_${(await res.text()).slice(0, 120)}` };
   }
 
   private safeSend(sock: WebSocket, payload: unknown): void {
