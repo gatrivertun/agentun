@@ -8,6 +8,7 @@ dist/
 desktop-agent/.env
 *firebase-adminsdk*.json
 mobile-uploads/
+art-src-archive/
 _hunyuan_info.json
 .DS_Store
 Thumbs.db

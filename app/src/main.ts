@@ -224,7 +224,6 @@ function sendSystemNotification(title: string, body: string): void {
 function showDoneBanner(id: AgentId, summary?: string): void {
   if (!notifyPrefs.onDone) return;
   const profile = AGENT_PROFILES[id];
-  sendSystemNotification(`✅ ${profile.displayName} 干完活啦`, summary || '任务已完成并提交，点击查看结果');
   const banner = document.getElementById('done-banner');
   const title = document.getElementById('done-title');
   const desc = document.getElementById('done-desc');
@@ -327,7 +326,6 @@ function openSettingsModal(): void {
       <label class="toggle-row"><span>⚡ 额度恢复提醒</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
 
       <div style="display:flex;gap:8px;margin-top:2px;">
-        <button id="btn-test-notif" class="act-chip primary" style="flex:1;">🔔 测试系统通知</button>
         <button id="btn-clear-cache" class="act-chip" style="flex:1;">🧹 清理本地缓存</button>
       </div>
     </div>
@@ -385,11 +383,6 @@ function openSettingsModal(): void {
   bindToggle('tog-app', 'onApproval');
   bindToggle('tog-quota', 'onQuota');
   bindToggle('tog-quota-rec', 'onQuotaRecovery');
-
-  document.getElementById('btn-test-notif')?.addEventListener('click', () => {
-    sendSystemNotification('🔔 agentun 通知测试', '如果你看到这条横幅，说明荣耀系统通知通道已 100% 打通 ✨');
-    showToast('已发送测试系统通知，请看手机顶部通知栏');
-  });
 
   document.getElementById('btn-clear-cache')!.addEventListener('click', () => {
     localStorage.removeItem(STATE_CACHE_KEY);
@@ -999,14 +992,20 @@ async function bootstrap(): Promise<void> {
   const splash = document.getElementById('splash');
   const startedAt = performance.now();
 
-  if (bar) bar.style.width = '45%';
+  if (bar) bar.style.width = '20%';
+  if (sub) sub.textContent = '正在布置阳光工作室…';
   try {
     scene = new OfficeScene(document.getElementById('scene-host')!, {
       onPeekMonitor: (id) => openPeekModal(id),
       onInteractSister: (id) => openInteractModal(id),
       onDialogue: (id, text, priority) => enqueueDialogue(id, text, priority),
     });
+    if (bar) bar.style.width = '55%';
     await scene.init();
+    if (bar) bar.style.width = '92%';
+    if (sub) sub.textContent = '正在唤醒三姐妹与橘猫…';
+    // Wait 2 animation frames so PixiJS finishes first GPU paint before fading splash out!
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (bar) bar.style.width = '100%';
     if (sub) sub.textContent = '欢迎回来，老大 ✨';
   } catch (err) {
@@ -1015,9 +1014,9 @@ async function bootstrap(): Promise<void> {
     console.error('Scene init error:', err);
   }
 
-  // Always dismiss splash screen so app can NEVER get stuck!
+  // Hold full bar briefly (320ms) then smoothly cross-fade & zoom into the live studio!
   const elapsed = performance.now() - startedAt;
-  const remain = Math.max(0, 1100 - elapsed);
+  const remain = Math.max(320, 1250 - elapsed);
   window.setTimeout(() => {
     splash?.classList.add('done');
   }, remain);
@@ -1067,7 +1066,9 @@ async function bootstrap(): Promise<void> {
           newlyWorking.push(id);
         } else if (prevStatus === 'working' && nextSnap.status === 'done') {
           scene.celebrateTaskDone(id);
-          showDoneBanner(id, nextSnap.summary);
+          if (id === 'gemini') {
+            showDoneBanner(id, nextSnap.summary);
+          }
         } else {
           scene.setAgentState(id, mapStatusToAnim(nextSnap.status), true);
         }

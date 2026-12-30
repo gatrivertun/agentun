@@ -114,20 +114,6 @@ export class RelayClient {
           const title = String(msg.title ?? '三姐妹工作室');
           const body = String(msg.body ?? '');
           this.onToast(`${title} ${body}`.trim());
-          try {
-            void LocalNotifications.schedule({
-              notifications: [
-                {
-                  id: Math.floor(Date.now() % 1000000),
-                  title,
-                  body: body || '工作室有新动态',
-                  channelId: 'agentun_alerts',
-                },
-              ],
-            }).catch(() => {});
-          } catch {
-            // Web fallback
-          }
         } else if (msg.type === 'error') {
           this.onToast(`⚠️ ${msg.message || '请求失败'}`);
         }

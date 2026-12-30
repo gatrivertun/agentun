@@ -106,12 +106,12 @@ function connect(): void {
           changed = true;
           prevStatuses[id] = after;
           const name = next.agents[id].name;
-          if (before === 'working' && after === 'done') {
+          if (id === 'gemini' && before === 'working' && after === 'done') {
             ws.send(
               JSON.stringify({
                 type: 'agent_event',
                 agentId: id,
-                title: `✨ ${name} 干完活啦！`,
+                title: `✨ Antigravity 任务全部完成！`,
                 body: `${next.agents[id].summary}`,
               })
             );

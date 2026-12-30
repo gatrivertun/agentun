@@ -40,9 +40,13 @@ jobs:
           if [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
           fi
-          # Auto-increment versionCode on every build so future APKs overwrite-install cleanly!
+          # Auto-increment versionCode on every build (v1.1.x!)
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
-          sed -i "s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.1.${{ github.run_number }}\"/" android/app/build.gradle
+          # Eliminate white bottom gesture navigation bar on Android (true edge-to-edge!)
+          if [ -f "android/app/src/main/res/values/styles.xml" ]; then
+            sed -i 's|</style>|<item name="android:navigationBarColor">@android:color/transparent</item><item name="android:windowTranslucentNavigation">true</item></style>|' android/app/src/main/res/values/styles.xml
+          fi
           # Apply custom agentun logo (converted to true PNG) to density mipmap folders only
           if [ -f "public/assets/agentun-logo.jpg" ]; then
             python3 -c "from PIL import Image; Image.open('public/assets/agentun-logo.jpg').convert('RGBA').save('/tmp/agentun-icon.png')" || cp public/assets/agentun-logo.jpg /tmp/agentun-icon.png
@@ -264,15 +268,36 @@ jobs:
 
           import android.content.Intent;
           import android.content.SharedPreferences;
+          import android.graphics.Color;
           import android.os.Build;
           import android.os.Bundle;
+          import android.view.View;
           import android.webkit.JavascriptInterface;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  try {
+                      // Edge-to-Edge: eliminates the bottom white navigation bar gap cleanly + handles IME keyboard!
+                      WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                      getWindow().setStatusBarColor(Color.TRANSPARENT);
+                      getWindow().setNavigationBarColor(Color.TRANSPARENT);
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          getWindow().setNavigationBarContrastEnforced(false);
+                      }
+                      View root = findViewById(android.R.id.content);
+                      ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+                          Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+                          v.setPadding(0, 0, 0, ime.bottom);
+                          return insets;
+                      });
+                  } catch (Throwable ignored) {}
                   try {
                       getBridge().getWebView().addJavascriptInterface(new Object() {
                           @JavascriptInterface
@@ -306,16 +331,17 @@ jobs:
       - name: Restore Permanent Debug Keystore (Enables Overwrite Updates!)
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: agentun-permanent-debug-keystore-v1
+          path: /home/runner/.android/debug.keystore
+          key: agentun-permanent-debug-keystore-v2
 
       - name: Build Debug APK
         working-directory: app/android
         run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agentun,O=tunsagent,C=US"
+          mkdir -p /home/runner/.android
+          if [ ! -f /home/runner/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore /home/runner/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agentun,O=tunsagent,C=US"
           fi
+          keytool -list -v -keystore /home/runner/.android/debug.keystore -storepass android -alias androiddebugkey | grep SHA256 || true
           ./gradlew assembleDebug
 
       - name: Upload APK Artifact

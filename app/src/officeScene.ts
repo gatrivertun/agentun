@@ -198,9 +198,8 @@ function keyGreenRegion(
   sh: number,
   tightCrop = false
 ): Texture {
-  // Downscale large 768x512+ cells to max 320px (still 2.5x retina on mobile!)
-  // Cuts Android WebGL/Canvas RAM from ~500 MiB down to ~35 MiB and speeds up keying 5x!
-  const MAX_DIM = 320;
+  // Sweet spot: 512px keeps crisp anime lineart on 2K mobile screens while cutting RAM by ~60%!
+  const MAX_DIM = 512;
   const scale = Math.min(1, MAX_DIM / Math.max(sw, sh));
   const dw = Math.max(1, Math.round(sw * scale));
   const dh = Math.max(1, Math.round(sh * scale));
@@ -301,8 +300,8 @@ async function tryLoadGrid2x2(url: string, tightCrop = false): Promise<Texture[]
 
 async function tryLoad8Frames(basePath: string, tightCrop = false): Promise<Texture[] | null> {
   const [a, b] = await Promise.all([
-    tryLoadGrid2x2(`${basePath}-a.png`, tightCrop),
-    tryLoadGrid2x2(`${basePath}-b.png`, tightCrop),
+    tryLoadGrid2x2(`${basePath}-a.webp`, tightCrop),
+    tryLoadGrid2x2(`${basePath}-b.webp`, tightCrop),
   ]);
   if (!a && !b) return null;
   return [...(a ?? []), ...(b ?? [])];
@@ -442,7 +441,7 @@ export class OfficeScene {
       height: viewH,
       backgroundColor: 0xf4e6d4,
       antialias: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: Math.min(window.devicePixelRatio || 1, 2.5),
       autoDensity: true,
     });
 
@@ -468,8 +467,8 @@ export class OfficeScene {
       loadHtmlImage('./assets/v2/studio-v4-sunset.jpg'),
       loadHtmlImage('./assets/v2/studio-v4-night.jpg'),
       loadHtmlImage('./assets/v2/workstation.jpg'),
-      loadHtmlImage('./assets/v2/prop-trash.png'),
-      loadHtmlImage('./assets/v2/prop-treadmill.png'),
+      loadHtmlImage('./assets/v2/prop-trash.webp'),
+      loadHtmlImage('./assets/v2/prop-treadmill.webp'),
     ]);
     this.emptyDeskTex = keyGreenRegion(workImg, 0, 0, workImg.width, workImg.height, true);
 
@@ -561,7 +560,7 @@ export class OfficeScene {
     this.treadmillSprite.anchor.set(0.5, 1);
     this.treadmillSprite.x = 845;
     this.treadmillSprite.y = 895;
-    this.treadmillSprite.scale.set(0.64);
+    this.treadmillSprite.scale.set(0.4);
     this.treadmillSprite.eventMode = 'static';
     this.treadmillSprite.cursor = 'pointer';
     this.treadmillSprite.on('pointerdown', (e: FederatedPointerEvent) => {
@@ -578,7 +577,7 @@ export class OfficeScene {
     this.trashSprite.anchor.set(0.5, 1);
     this.trashSprite.x = 845;
     this.trashSprite.y = 1465;
-    this.trashSprite.scale.set(0.35);
+    this.trashSprite.scale.set(0.22);
     this.trashSprite.eventMode = 'static';
     this.trashSprite.cursor = 'pointer';
     this.trashSprite.on('pointerdown', (e: FederatedPointerEvent) => {
@@ -921,15 +920,15 @@ export class OfficeScene {
     rig.walkOffset = 0;
     rig.shadow.visible = state === 'walk';
     if (state === 'walk') {
-      // Randomly pick: jog on treadmill, grab a book, toss trash, or stroll!
+      // Randomly pick an UNOCCUPIED spot: jog on treadmill, grab a book, toss trash, or stroll!
       const r = Math.random();
-      if (r < 0.32) {
+      if (r < 0.32 && !this.isSpotOccupied('to_treadmill', id)) {
         rig.routine = 'to_treadmill';
         rig.shadow.visible = true;
-      } else if (r < 0.62) {
+      } else if (r < 0.62 && !this.isSpotOccupied('to_bookshelf', id)) {
         rig.routine = 'to_bookshelf';
         rig.shadow.visible = true;
-      } else if (r < 0.85) {
+      } else if (r < 0.85 && !this.isSpotOccupied('to_trash', id)) {
         rig.routine = 'to_trash';
         rig.shadow.visible = true;
       }
@@ -961,6 +960,7 @@ export class OfficeScene {
     for (const id of uniqueTargets) {
       const rig = this.rigs.get(id);
       if (!rig) continue;
+      if (rig.routine === 'on_treadmill') this.treadmillRunning = false;
       rig.manualOverride = false;
       rig.routine = 'none';
       rig.shadow.visible = false;
@@ -994,6 +994,7 @@ export class OfficeScene {
   public celebrateTaskDone(id: AgentId): void {
     const rig = this.rigs.get(id);
     if (!rig) return;
+    if (rig.routine === 'on_treadmill') this.treadmillRunning = false;
     rig.manualOverride = false;
     rig.routine = 'none';
     rig.shadow.visible = false;
@@ -1015,16 +1016,16 @@ export class OfficeScene {
 
   private async loadAllThreeSisters(): Promise<void> {
     // Work Zone cleanly placed in the lower sunlit wooden floor (y: 1185..1580)!
-    // Compensate scale for 320px downscaled chroma-keyed cells (768/320 = 2.4x) so sisters stay full cozy size while saving 14x RAM!
+    // Compensate scale for 512px crisp cells (768/512 = 1.5x) so sisters stay full cozy size & razor-sharp!
     const configs: { id: AgentId; x: number; y: number; scale: number; initial: SisterAnimState }[] = [
-      { id: 'gemini', x: 295, y: 1185, scale: 1.48, initial: 'typing' },
-      { id: 'claude', x: 725, y: 1300, scale: 1.5, initial: 'coffee' },
-      { id: 'gpt', x: 330, y: 1580, scale: 1.54, initial: 'typing' },
+      { id: 'gemini', x: 295, y: 1185, scale: 0.93, initial: 'typing' },
+      { id: 'claude', x: 725, y: 1300, scale: 0.86, initial: 'coffee' },
+      { id: 'gpt', x: 330, y: 1580, scale: 0.97, initial: 'typing' },
     ];
 
     for (const cfg of configs) {
       // FAST FIRST PAINT: load ONLY typing-a.png initially so the studio opens in < 0.5s!
-      const ta = await loadHtmlImage(`./assets/v2/${cfg.id}-typing-a.png`);
+      const ta = await loadHtmlImage(`./assets/v2/${cfg.id}-typing-a.webp`);
       const initialFrames = sliceGrid2x2(ta, false);
 
       const assets: SisterAssets = {
@@ -1154,24 +1155,22 @@ export class OfficeScene {
     const loadOne = async (url: string, tightCrop = false): Promise<Texture[] | null> =>
       tryLoadGrid2x2(url, tightCrop);
 
-    const tb = await loadOne(`./assets/v2/${id}-typing-b.png`);
+    const tb = await loadOne(`./assets/v2/${id}-typing-b.webp`);
     if (tb) assets.typing = [...assets.typing.slice(0, 4), ...tb];
 
     const [cof, cofB] = await Promise.all([
-      loadOne(`./assets/v2/${id}-coffee.png`),
-      loadOne(`./assets/v2/${id}-coffee-b.png`),
+      loadOne(`./assets/v2/${id}-coffee.webp`),
+      loadOne(`./assets/v2/${id}-coffee-b.webp`),
     ]);
     if (cof) assets.coffee = [...cof, ...(cofB ?? [])];
 
     const [wlk, wlkB] = await Promise.all([
-      loadOne(`./assets/v2/${id}-walk.png`, true),
-      loadOne(`./assets/v2/${id}-walk-b.png`, true),
+      loadOne(`./assets/v2/${id}-walk.webp`, true),
+      loadOne(`./assets/v2/${id}-walk-b.webp`, true),
     ]);
     if (wlk) {
       const walkFrames = [...wlk, ...(wlkB ?? [])];
       assets.walk = walkFrames;
-      // Immediately replace desk-bearing typing placeholders for all off-desk states
-      // so a sister walking away from her desk can NEVER carry her desk with her!
       assets.walkCoffee = walkFrames;
       assets.walkBook = walkFrames;
       assets.sofa = walkFrames;
@@ -1181,15 +1180,15 @@ export class OfficeScene {
     }
 
     const [pok, pokB] = await Promise.all([
-      loadOne(`./assets/v2/${id}-poke.png`),
-      loadOne(`./assets/v2/${id}-poke-b.png`),
+      loadOne(`./assets/v2/${id}-poke.webp`),
+      loadOne(`./assets/v2/${id}-poke-b.webp`),
     ]);
     if (pok) assets.poke = [...pok, ...(pokB ?? [])];
 
     const [slp, slpB, spc] = await Promise.all([
-      loadOne(`./assets/v2/${id}-sleep.png`),
-      loadOne(`./assets/v2/${id}-sleep-b.png`),
-      loadOne(`./assets/v2/${id}-special.png`),
+      loadOne(`./assets/v2/${id}-sleep.webp`),
+      loadOne(`./assets/v2/${id}-sleep-b.webp`),
+      loadOne(`./assets/v2/${id}-special.webp`),
     ]);
     if (slp) assets.sleep = [...slp, ...(slpB ?? [])];
     if (spc) assets.special = spc;
@@ -1227,7 +1226,7 @@ export class OfficeScene {
     // Right in the center of the woven rug!
     cat.x = 555;
     cat.y = 765;
-    cat.scale.set(0.56);
+    cat.scale.set(0.35);
     cat.eventMode = 'static';
     cat.cursor = 'pointer';
     cat.on('pointerdown', (e: FederatedPointerEvent) => {
@@ -1323,21 +1322,41 @@ export class OfficeScene {
     this.world.addChild(this.radialMenu);
   }
 
+  private isSpotOccupied(
+    routine: 'to_coffee' | 'to_bookshelf' | 'to_sofa' | 'to_treadmill' | 'to_petcat' | 'to_trash',
+    excludeId?: AgentId
+  ): boolean {
+    const groups: Record<string, string[]> = {
+      to_treadmill: ['to_treadmill', 'on_treadmill'],
+      to_sofa: ['to_sofa', 'on_sofa'],
+      to_coffee: ['to_coffee', 'at_coffee'],
+      to_bookshelf: ['to_bookshelf', 'at_bookshelf'],
+      to_petcat: ['to_petcat', 'at_petcat'],
+      to_trash: ['to_trash', 'at_trash'],
+    };
+    const busy = groups[routine] ?? [routine];
+    return Array.from(this.rigs.values()).some((r) => r.id !== excludeId && busy.includes(r.routine));
+  }
+
   public triggerRoutine(
     id: AgentId,
     routine: 'to_coffee' | 'to_bookshelf' | 'to_sofa' | 'to_treadmill' | 'to_petcat' | 'to_trash'
   ): void {
     const rig = this.rigs.get(id);
     if (!rig) return;
-    if (routine === 'to_treadmill') {
-      const occupied = Array.from(this.rigs.values()).some(
-        (r) => r.id !== id && (r.routine === 'to_treadmill' || r.routine === 'on_treadmill')
-      );
-      if (occupied) {
-        this.showBubbleFor(id, '跑步机有人在用啦，等会儿再去~');
-        return;
-      }
+    if (this.isSpotOccupied(routine, id)) {
+      const labelMap: Record<string, string> = {
+        to_treadmill: '跑步机',
+        to_sofa: '沙发',
+        to_coffee: '咖啡机',
+        to_bookshelf: '书架',
+        to_petcat: '橘猫',
+        to_trash: '垃圾桶',
+      };
+      this.showBubbleFor(id, `${labelMap[routine] ?? '那里'}有人在用啦，等会儿再去~`);
+      return;
     }
+    if (rig.routine === 'on_treadmill') this.treadmillRunning = false;
     rig.manualOverride = true;
     rig.pokeActive = false;
     rig.fadeAlpha = 0;
@@ -1354,7 +1373,15 @@ export class OfficeScene {
   private dispatchRandomIdle(
     routine: 'to_coffee' | 'to_bookshelf' | 'to_sofa' | 'to_treadmill' | 'to_petcat' | 'to_trash'
   ): void {
-    const idle = Array.from(this.rigs.values()).filter((r) => r.routine === 'none');
+    if (this.isSpotOccupied(routine)) return;
+    const idle = Array.from(this.rigs.values()).filter(
+      (r) =>
+        r.routine === 'none' &&
+        r.state !== 'typing' &&
+        r.state !== 'waiting' &&
+        r.state !== 'stuck' &&
+        r.state !== 'fainted'
+    );
     if (idle.length === 0) return;
     const chosen = idle[Math.floor(Math.random() * idle.length)];
     chosen.pokeActive = false;
@@ -1930,7 +1957,7 @@ export class OfficeScene {
         this.catSprite.x += this.catDir * 24 * dt;
         if (this.catSprite.x > 680) this.catDir = -1;
         if (this.catSprite.x < 410) this.catDir = 1;
-        this.catSprite.scale.set(this.catDir * 0.56, 0.56);
+        this.catSprite.scale.set(this.catDir * 0.35, 0.35);
       }
       this.catSprite.zIndex = Math.round(this.catSprite.y);
     }
