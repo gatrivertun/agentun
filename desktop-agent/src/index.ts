@@ -1,3 +1,4 @@
+import path from 'node:path';
 import WebSocket from 'ws';
 import { scanAllAgents, type AgentId, type AgentSnapshot } from './logScanner.ts';
 import {
@@ -14,12 +15,11 @@ import {
   toAgentEvent,
   type HookEvent,
 } from './hookEvents.ts';
+import { TurnWatcher, scanConversations } from './antigravityLog.ts';
+import { CLAUDE_PROJECTS_DIR, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
 
 const RELAY_WS_URL = process.env.RELAY_WS_URL ?? '';
 const AGENT_TOKEN = process.env.AGENT_TOKEN ?? '';
-const CLAUDE_PROJECTS_DIR = process.env.CLAUDE_PROJECTS_DIR ?? 'C:\\Users\\59808\\.claude\\projects';
-const CODEX_SESSIONS_DIR = process.env.CODEX_SESSIONS_DIR ?? 'C:\\Users\\59808\\.codex\\sessions';
-const GEMINI_AGY_DIR = process.env.GEMINI_AGY_DIR ?? 'C:\\Users\\59808\\.gemini\\antigravity';
 
 interface PatrolLogEntry {
   id: string;
@@ -51,8 +51,9 @@ async function buildState(lastPatrolAt: string | null) {
     lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
     csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
   });
-  if (convs && convs.length > 0) {
-    const top = convs[0];
+  // 接口的 running 不包含后台任务，只在读不到本地日志时才用它判断状态
+  if (convs && convs.length > 0 && agents.gemini.status === 'unknown') {
+    const top = convs.find((c) => c.running) ?? convs[0];
     agents.gemini = {
       id: 'gemini',
       name: 'Gemini',
@@ -78,15 +79,14 @@ async function buildState(lastPatrolAt: string | null) {
 }
 
 const hookStore = new HookEventStore();
+const turnWatcher = new TurnWatcher();
 let activeWs: WebSocket | null = null;
 const prevStatuses: Partial<Record<AgentId, string>> = {};
-const prevFromHook: Partial<Record<AgentId, boolean>> = {};
 // 中转断线期间的 Hook 通知，重连后补发
 const pendingHookEvents: Record<string, unknown>[] = [];
 
 function rememberStatus(snap: AgentSnapshot): void {
   prevStatuses[snap.id] = snap.status;
-  prevFromHook[snap.id] = snap.evidence.startsWith(HOOK_EVIDENCE_PREFIX);
 }
 
 async function forwardHookEvent(ev: HookEvent): Promise<void> {
@@ -140,27 +140,29 @@ function connect(): void {
     // Silent 15s status watcher: notifies phone when any AI finishes, waits for approval, or hits quota!
     statusWatcher = setInterval(async () => {
       if (ws.readyState !== WebSocket.OPEN) return;
+      // 完成提醒只看主会话日志里的整轮结束，不看状态跳变
+      for (const turn of turnWatcher.finished(scanConversations(GEMINI_AGY_DIR))) {
+        ws.send(
+          JSON.stringify({
+            type: 'agent_event',
+            agentId: 'gemini',
+            eventId: `antigravity:${turn.id}:${turn.turnId}`,
+            title: '✨ Antigravity 任务全部完成！',
+            body: '整轮任务已结束，后台任务也已跑完',
+          })
+        );
+      }
       const next = await buildState(new Date().toISOString());
       let changed = false;
       for (const id of ['gemini', 'claude', 'gpt'] as AgentId[]) {
         const before = prevStatuses[id];
         const after = next.agents[id].status;
-        const beforeFromHook = prevFromHook[id];
         rememberStatus(next.agents[id]);
         if (before && before !== after) {
           changed = true;
           const name = next.agents[id].name;
           if (next.agents[id].evidence.startsWith(HOOK_EVIDENCE_PREFIX)) {
             // 该变化已由 forwardHookEvent 推送过，这里只同步状态
-          } else if (id === 'gemini' && before === 'working' && after === 'done' && !beforeFromHook) {
-            ws.send(
-              JSON.stringify({
-                type: 'agent_event',
-                agentId: id,
-                title: `✨ Antigravity 任务全部完成！`,
-                body: `${next.agents[id].summary}`,
-              })
-            );
           } else if (after === 'waiting_approval') {
             ws.send(
               JSON.stringify({
@@ -225,7 +227,7 @@ function connect(): void {
 
     if (msg.type === 'get_transcript') {
       const cid = String(msg.conversationId ?? '');
-      const messages = readLocalTranscript(cid);
+      const messages = readLocalTranscript(cid, path.join(GEMINI_AGY_DIR, 'brain'));
       ws.send(
         JSON.stringify({
           type: 'transcript_result',
@@ -276,6 +278,7 @@ function connect(): void {
   });
 }
 
+turnWatcher.finished(scanConversations(GEMINI_AGY_DIR)); // 记录基线，启动前已结束的不提醒
 connect();
 
 // 串行处理，保证“开工 → 完成”按到达顺序发给手机

@@ -3,11 +3,14 @@ name: Build Android APK
 on:
   push:
     branches: [ main ]
+    paths: [ 'app/**', '.github/workflows/build-apk.yml' ]
   workflow_dispatch:
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEYSTORE_SECRET: ${{ secrets.DEBUG_KEYSTORE_B64 != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -199,7 +202,7 @@ jobs:
                                       if (seq > 0) p.edit().putInt("lastSeq", seq).apply();
                                       String title = obj.optString("title", "三姐妹工作室提醒");
                                       String body = obj.optString("body", "状态已更新");
-                                      postHighAlert(title, body);
+                                      postHighAlert(title, body, seq);
                                   }
                               } catch (Throwable ignored) {}
                           }
@@ -225,7 +228,7 @@ jobs:
                   handler.postDelayed(this::reconnectNativeWs, 6000);
               }
 
-              private void postHighAlert(String title, String body) {
+              private void postHighAlert(String title, String body, int seq) {
                   try {
                       NotificationManager nm = getSystemService(NotificationManager.class);
                       if (nm == null) return;
@@ -243,7 +246,9 @@ jobs:
                           .setAutoCancel(true)
                           .setPriority(Notification.PRIORITY_HIGH)
                           .build();
-                      nm.notify(++notifId, n);
+                      // FCM 用同一个 tag（id 固定为 0），同一事件只保留一条通知
+                      if (seq > 0) nm.notify("agentun-" + seq, 0, n);
+                      else nm.notify(++notifId, n);
                   } catch (Throwable ignored) {}
               }
 
@@ -328,7 +333,17 @@ jobs:
           ''')
           PY
 
-      - name: Restore Permanent Debug Keystore (Enables Overwrite Updates!)
+      - name: Install Permanent Keystore From Secret
+        if: env.HAS_KEYSTORE_SECRET == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p /home/runner/.android
+          printf '%s' "$KEYSTORE_B64" | base64 -di > /home/runner/.android/debug.keystore
+
+      # Caches expire after 7 idle days: only a stopgap until DEBUG_KEYSTORE_B64 is set (see DEPLOY.md)
+      - name: Restore Debug Keystore From Cache
+        if: env.HAS_KEYSTORE_SECRET != 'true'
         uses: actions/cache@v4
         with:
           path: /home/runner/.android/debug.keystore
@@ -339,6 +354,10 @@ jobs:
         run: |
           mkdir -p /home/runner/.android
           if [ ! -f /home/runner/.android/debug.keystore ]; then
+            if [ "$GITHUB_REPOSITORY" = "gatrivertun/agentun" ]; then
+              echo "::error::Signing keystore is missing. A new one would break overwrite updates; restore the DEBUG_KEYSTORE_B64 secret."
+              exit 1
+            fi
             keytool -genkey -v -keystore /home/runner/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=agentun,O=tunsagent,C=US"
           fi
           keytool -list -v -keystore /home/runner/.android/debug.keystore -storepass android -alias androiddebugkey | grep SHA256 || true

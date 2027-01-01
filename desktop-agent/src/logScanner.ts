@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { antigravitySnapshot, scanConversations } from './antigravityLog.ts';
 
 export type AgentId = 'gemini' | 'claude' | 'gpt';
 export type AgentStatus =
@@ -58,7 +59,7 @@ export function findLatestFile(
   maxDepth = 4
 ): { filePath: string; mtimeMs: number; count: number } | null {
   if (!fs.existsSync(rootDir)) return null;
-  let latest: { filePath: string; mtimeMs: number } | null = null;
+  let latest = null as { filePath: string; mtimeMs: number } | null;
   let count = 0;
 
   function walk(dir: string, depth: number): void {
@@ -283,50 +284,7 @@ export function scanAllAgents(opts: {
         evidence: '日志目录无 .jsonl 文件',
       };
 
-  // Scan Antigravity's real brain/<id>/.system_generated/logs/transcript.jsonl (never noisy .db-wal!)
-  const brainDir = path.join(opts.geminiDir, 'brain');
-  const geminiFile = findLatestFile(brainDir, 'transcript.jsonl', 4);
-  let gemini: AgentSnapshot;
-  if (geminiFile) {
-    const ageMs = Math.max(0, nowMs - geminiFile.mtimeMs);
-    const tail = parseStructuredEvents(readTailLines(geminiFile.filePath));
-    const last = tail[tail.length - 1];
-    const lastType = String(last?.type ?? '').toUpperCase();
-    const lastStatus = String(last?.status ?? '').toUpperCase();
-    const isFinalReply = lastType === 'PLANNER_RESPONSE' && lastStatus === 'DONE';
-
-    let status: AgentStatus = 'sleeping';
-    let summary = 'Antigravity 近期空闲';
-    if (!isFinalReply && ageMs < 45_000) {
-      status = 'working';
-      summary = 'Antigravity 主控正在思考与执行中';
-    } else if (ageMs < 20 * 60_000) {
-      status = 'done';
-      summary = 'Antigravity 本轮回复已完成';
-    }
-
-    gemini = {
-      id: 'gemini',
-      name: 'Gemini',
-      status,
-      summary,
-      project: 'Antigravity',
-      updatedAt: new Date(geminiFile.mtimeMs).toISOString(),
-      confidence: 'high',
-      evidence: `transcript.jsonl 末条 ${lastType || 'UNKNOWN'} (${Math.round(ageMs / 1000)}秒前)`,
-    };
-  } else {
-    gemini = {
-      id: 'gemini',
-      name: 'Gemini',
-      status: 'unknown',
-      summary: '未检测到 Antigravity 活跃记录',
-      project: 'Antigravity',
-      updatedAt: null,
-      confidence: 'low',
-      evidence: '目录无活跃会话文件',
-    };
-  }
+  const gemini = antigravitySnapshot(scanConversations(opts.geminiDir, nowMs), nowMs);
 
   return { gemini, claude, gpt };
 }
