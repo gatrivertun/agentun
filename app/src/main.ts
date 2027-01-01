@@ -4,6 +4,7 @@ import { Browser } from '@capacitor/browser';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { OfficeScene, type SisterAnimState } from './officeScene';
+import { blockedUntil, quotaView } from './quota';
 import { RelayClient, type ConversationItem, type TranscriptItem } from './relayClient';
 import {
   AGENT_PROFILES,
@@ -328,49 +329,53 @@ function showDoneBanner(id: AgentId, summary?: string): void {
   }, 5500);
 }
 
+function renderQuotaCards(): string {
+  return (['gemini', 'claude', 'gpt'] as AgentId[])
+    .map((id) => {
+      const snap = latestState?.agents?.[id];
+      const title = `<span>${AGENT_BADGE[id].icon} ${AGENT_PROFILES[id].displayName}</span>`;
+      if (!snap?.quota?.windows?.length) {
+        const exhausted = snap?.status === 'quota_exhausted';
+        return `
+          <div class="quota-card${exhausted ? ' out' : ''}">
+            <div class="quota-head">${title}<small>${exhausted ? '已触限，等待重置' : '额度未接入'}</small></div>
+          </div>`;
+      }
+      const view = quotaView(snap.quota);
+      const rows = view.windows
+        .map(
+          (w) => `
+            <div class="quota-row">
+              <span>${w.label}</span>
+              <div class="quota-bar-bg" role="img" aria-label="${w.label}已用 ${w.used}%${w.elapsed === null ? '' : `，时间已过 ${Math.round(w.elapsed)}%`}">
+                <div class="quota-bar-fill ${w.level}" style="width:${w.used}%;"></div>
+                ${w.elapsed === null ? '' : `<i class="quota-now" style="left:${w.elapsed.toFixed(1)}%;"></i>`}
+              </div>
+              <b>${w.used}%</b>
+              <div class="quota-foot"><span>${w.left}</span><span>${w.right}</span></div>
+            </div>`
+        )
+        .join('');
+      return `
+        <div class="quota-card ${view.level}">
+          <div class="quota-head">${title}<small>${view.updated}</small></div>
+          <div class="quota-verdict">${view.verdict}</div>
+          ${rows}
+        </div>`;
+    })
+    .join('');
+}
+
 function openSettingsModal(): void {
   const modal = document.getElementById('settings-modal')!;
   const body = document.getElementById('settings-body')!;
   const isOnline = isRelayOnline;
 
-  const renderQuotaCard = (id: AgentId) => {
-    const profile = AGENT_PROFILES[id];
-    const badge = AGENT_BADGE[id];
-    const snap = latestState?.agents?.[id];
-    const q = snap?.quota;
-    const isExhausted = snap?.status === 'quota_exhausted';
-    const resetLabel = q?.resetAt
-      ? `预计 ${esc(q.resetAt)} 恢复`
-      : '已触限 · 等待重置';
-
-    if (!isExhausted) {
-      return `
-        <div class="quota-card" style="flex-direction:row;justify-content:space-between;align-items:center;">
-          <span style="font-size:12.5px;font-weight:900;color:#3b2a1e;">${badge.icon} ${profile.displayName}</span>
-          <span class="quota-reset">${isOnline ? '🟢 正常可用' : '⚪ 离线待同步'}</span>
-        </div>
-      `;
-    }
-
-    return `
-      <div class="quota-card" style="border-color:#f0b4b4;background:#fff8f8;">
-        <div class="quota-head">
-          <span>${badge.icon} ${profile.displayName}</span>
-          <span class="quota-reset" style="background:#fde8e8;color:#c93b3b;">🔴 ${resetLabel}</span>
-        </div>
-        <div class="quota-row">
-          <span style="width:58px;color:#b83b3b;">5h 限额</span>
-          <div class="quota-bar-bg"><div class="quota-bar-fill low" style="width:100%;"></div></div>
-          <span style="width:46px;text-align:right;color:#b83b3b;">已达上限</span>
-        </div>
-      </div>
-    `;
-  };
-
   body.innerHTML = `
     <div class="settings-scroll">
-      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三兄弟额度状态（触限时显示恢复时间）</div>
-      ${(['gemini', 'claude', 'gpt'] as AgentId[]).map(renderQuotaCard).join('')}
+      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三姐妹额度（已用）</div>
+      <div id="quota-list" class="quota-list">${renderQuotaCards()}</div>
+      <div class="quota-legend"><i></i>竖线是时间进度，色条没超过它就够用</div>
 
       <div class="vpn-card">
         <button id="btn-set-save" class="vpn-orb ${isOnline ? 'online' : isConnecting ? 'connecting' : isAuthExpired ? 'error' : ''}" title="${isOnline ? '已连接家里电脑' : '点击连接家里电脑'}">
@@ -1135,6 +1140,9 @@ async function bootstrap(): Promise<void> {
       } catch {
         // ignore
       }
+      // 设置页开着时只刷新额度区，不动正在输入的内容
+      const quotaList = document.getElementById('quota-list');
+      if (quotaList) quotaList.innerHTML = renderQuotaCards();
       const newlyWorking: AgentId[] = [];
       (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
         const nextSnap = state.agents[id];
@@ -1144,7 +1152,7 @@ async function bootstrap(): Promise<void> {
         if (prevStatus === 'quota_exhausted' && nextSnap.status !== 'quota_exhausted') {
           if (notifyPrefs.onQuotaRecovery) {
             showToast(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`);
-            sendSystemNotification(`⚡ ${pName} 额度已恢复`, '5 小时限额已重置，可以继续干活啦 ✨');
+            sendSystemNotification(`⚡ ${pName} 额度已恢复`, '额度已重置，可以继续干活啦 ✨');
             enqueueDialogue(id, `老大！我的额度恢复啦，随时可以开工 ✨`, 'high');
             try {
               navigator.vibrate?.(45);
@@ -1154,10 +1162,10 @@ async function bootstrap(): Promise<void> {
           }
         } else if (prevStatus && prevStatus !== 'quota_exhausted' && nextSnap.status === 'quota_exhausted') {
           if (notifyPrefs.onQuota) {
-            showToast(`🔴 ${pName} 5h 额度已达上限`);
+            showToast(`🔴 ${pName} 额度已用完`);
             sendSystemNotification(
               `🔴 ${pName} 额度已达上限`,
-              nextSnap.quota?.resetAt ? `预计 ${nextSnap.quota.resetAt} 恢复` : '等待下一周期重置'
+              blockedUntil(nextSnap.quota) ? `预计 ${blockedUntil(nextSnap.quota)} 恢复` : '等待下一周期重置'
             );
           }
         } else if (prevStatus && prevStatus !== 'waiting_approval' && nextSnap.status === 'waiting_approval') {

@@ -35,6 +35,17 @@ export interface AgentSnapshot {
   confidence: "high" | "medium" | "low";
   evidence: string;         // 判定依据简述
   activeSessions?: number;  // 活跃会话数
+  quota?: AgentQuota;       // 订阅额度，未接入时缺省
+}
+
+export interface AgentQuota {
+  windows: {
+    key: "five_hour" | "weekly";
+    usedPercent: number;      // 0-100，已用
+    resetsAt: string | null;  // ISO8601；null 表示已重置
+    windowMinutes: number;    // 300 或 10080
+  }[];
+  capturedAt: string;         // 数据采集时间
 }
 ```
 

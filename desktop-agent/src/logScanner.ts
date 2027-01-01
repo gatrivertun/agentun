@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { AgentQuota } from './quota.ts';
 import { antigravitySnapshot, scanConversations } from './antigravityLog.ts';
 
 export type AgentId = 'gemini' | 'claude' | 'gpt';
@@ -23,6 +24,7 @@ export interface AgentSnapshot {
   confidence: 'high' | 'medium' | 'low';
   evidence: string;
   activeSessions?: number;
+  quota?: AgentQuota;
 }
 
 const TAIL_BYTES = 64 * 1024;

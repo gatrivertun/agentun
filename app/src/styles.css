@@ -541,64 +541,140 @@ body,
   padding-right: 2px;
 }
 
+.quota-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .quota-card {
   background: #fff;
   border: 1.5px solid #eadcc9;
   border-radius: 14px;
-  padding: 10px 12px;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 9px;
+}
+
+.quota-card.fast,
+.quota-card.low {
+  border-color: #edc48f;
+}
+
+.quota-card.out {
+  border-color: #f0b4b4;
 }
 
 .quota-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  font-size: 12.5px;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
   font-weight: 900;
   color: #3b2a1e;
 }
 
-.quota-reset {
-  font-size: 10.5px;
+.quota-head small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b5645;
+}
+
+.quota-verdict {
+  font-size: 12px;
   font-weight: 700;
-  color: #1a5c47;
+  color: #144a39;
   background: #eaf5ef;
-  padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+
+.quota-card.fast .quota-verdict,
+.quota-card.low .quota-verdict {
+  color: #633806;
+  background: #faeeda;
+}
+
+.quota-card.out .quota-verdict {
+  color: #8f2424;
+  background: #fde8e8;
 }
 
 .quota-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 42px 1fr 38px;
+  column-gap: 8px;
+  row-gap: 5px;
   align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: #6b5645;
+  font-size: 12px;
   font-weight: 700;
+  color: #5a4636;
+}
+
+.quota-row b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #3b2a1e;
 }
 
 .quota-bar-bg {
-  flex: 1;
-  height: 7px;
+  position: relative;
+  height: 8px;
   border-radius: 999px;
   background: #efe4d6;
-  overflow: hidden;
 }
 
 .quota-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #2d8a68, #5ec498);
+  background: #2d8a68;
   transition: width 0.3s ease;
 }
 
-.quota-bar-fill.warn {
-  background: linear-gradient(90deg, #e28735, #f5b971);
+.quota-bar-fill.fast,
+.quota-bar-fill.low {
+  background: #d9822b;
 }
 
-.quota-bar-fill.low {
-  background: linear-gradient(90deg, #d94c4c, #f07b7b);
+.quota-bar-fill.out {
+  background: #d94c4c;
+}
+
+.quota-now {
+  position: absolute;
+  top: -4px;
+  width: 3px;
+  height: 16px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #3b2a1e;
+}
+
+.quota-foot {
+  grid-column: 2 / 4;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b5645;
+}
+
+.quota-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b5645;
+}
+
+.quota-legend i {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: #3b2a1e;
 }
 
 .toggle-row {

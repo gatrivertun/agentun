@@ -16,7 +16,8 @@ import {
   type HookEvent,
 } from './hookEvents.ts';
 import { TurnWatcher, scanConversations } from './antigravityLog.ts';
-import { CLAUDE_PROJECTS_DIR, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
+import { CLAUDE_BIN, CLAUDE_PROJECTS_DIR, CODEX_JS, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
+import { QuotaPoller, QuotaWatcher, applyQuota } from './quota.ts';
 
 const RELAY_WS_URL = process.env.RELAY_WS_URL ?? '';
 const AGENT_TOKEN = process.env.AGENT_TOKEN ?? '';
@@ -68,6 +69,7 @@ async function buildState(lastPatrolAt: string | null) {
   }
 
   hookStore.overlay(agents);
+  applyQuota(agents, quotaPoller.quotas);
 
   return {
     desktopOnline: true,
@@ -80,7 +82,11 @@ async function buildState(lastPatrolAt: string | null) {
 
 const hookStore = new HookEventStore();
 const turnWatcher = new TurnWatcher();
+const quotaPoller = new QuotaPoller({ codexSessionsDir: CODEX_SESSIONS_DIR, codexJs: CODEX_JS, claudeBin: CLAUDE_BIN });
+const quotaWatcher = new QuotaWatcher();
+const AGENT_NAMES: Record<AgentId, string> = { gemini: 'Gemini', claude: 'Claude', gpt: 'GPT (Codex)' };
 let activeWs: WebSocket | null = null;
+let lastQuotaKey = '';
 const prevStatuses: Partial<Record<AgentId, string>> = {};
 // 中转断线期间的 Hook 通知，重连后补发
 const pendingHookEvents: Record<string, unknown>[] = [];
@@ -152,8 +158,16 @@ function connect(): void {
           })
         );
       }
+      quotaPoller.readLogs();
+      void quotaPoller.refresh();
+      for (const alert of quotaWatcher.check(quotaPoller.quotas, AGENT_NAMES)) {
+        ws.send(JSON.stringify({ type: 'agent_event', ...alert }));
+      }
       const next = await buildState(new Date().toISOString());
-      let changed = false;
+      // 额度数字变了也要同步给手机，即使状态没变
+      const quotaKey = JSON.stringify(quotaPoller.quotas);
+      let changed = quotaKey !== lastQuotaKey;
+      lastQuotaKey = quotaKey;
       for (const id of ['gemini', 'claude', 'gpt'] as AgentId[]) {
         const before = prevStatuses[id];
         const after = next.agents[id].status;
@@ -203,6 +217,7 @@ function connect(): void {
       pushLog('patrol', '收到手机端刷新请求，已更新三姐妹状态');
       const state = await buildState(nowIso);
       ws.send(JSON.stringify({ type: 'state_update', requestId: msg.requestId ?? null, state }));
+      void quotaPoller.refresh(true); // 结果由下一次巡查同步
       return;
     }
 
@@ -279,6 +294,8 @@ function connect(): void {
 }
 
 turnWatcher.finished(scanConversations(GEMINI_AGY_DIR)); // 记录基线，启动前已结束的不提醒
+quotaPoller.readLogs();
+void quotaPoller.refresh();
 connect();
 
 // 串行处理，保证“开工 → 完成”按到达顺序发给手机

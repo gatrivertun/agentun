@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node --experimental-strip-types src/index.ts",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node --experimental-strip-types --test src/logScanner.test.ts src/antigravityLog.test.ts src/hookEvents.test.ts"
+    "test": "node --experimental-strip-types --test src/logScanner.test.ts src/antigravityLog.test.ts src/quota.test.ts src/hookEvents.test.ts"
   },
   "dependencies": {
     "ws": "^8.18.0"

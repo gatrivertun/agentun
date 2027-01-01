@@ -22,11 +22,17 @@ export type AgentAction =
   | 'waiting'
   | 'stuck';
 
-export interface AgentQuotaInfo {
-  fiveHourPct?: number | null;
-  weeklyPct?: number | null;
-  resetAt?: string | null;
-  statusLabel?: string;
+export interface QuotaWindow {
+  key: 'five_hour' | 'weekly';
+  usedPercent: number;
+  /** null 表示窗口已重置 */
+  resetsAt: string | null;
+  windowMinutes: number;
+}
+
+export interface AgentQuota {
+  windows: QuotaWindow[];
+  capturedAt: string;
 }
 
 export interface AgentSnapshot {
@@ -39,7 +45,7 @@ export interface AgentSnapshot {
   confidence: 'high' | 'medium' | 'low';
   evidence: string;
   activeSessions?: number;
-  quota?: AgentQuotaInfo;
+  quota?: AgentQuota;
 }
 
 export interface PatrolLogEntry {
