@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -16,3 +17,21 @@ const npmGlobal = isWindows
 // 额度查询用的官方命令行程序
 export const CLAUDE_BIN = process.env.CLAUDE_BIN || path.join(home, '.local', 'bin', isWindows ? 'claude.exe' : 'claude');
 export const CODEX_JS = process.env.CODEX_JS || path.join(npmGlobal, '@openai', 'codex', 'bin', 'codex.js');
+
+/** winget 装的 agy 在带后缀的目录里，也不一定进了 PATH，所以逐个位置找。 */
+function findAgy(): string {
+  if (!isWindows) return path.join(home, '.local', 'bin', 'agy');
+  const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const winget = path.join(local, 'Microsoft', 'WinGet');
+  const candidates = [path.join(local, 'agy', 'bin', 'agy.exe'), path.join(winget, 'Links', 'agy.exe')];
+  try {
+    for (const name of fs.readdirSync(path.join(winget, 'Packages'))) {
+      if (name.startsWith('Google.AntigravityCLI')) candidates.push(path.join(winget, 'Packages', name, 'agy.exe'));
+    }
+  } catch {
+    // 没有用 winget 装过便携程序
+  }
+  return candidates.find((file) => fs.existsSync(file)) ?? candidates[0];
+}
+
+export const AGY_BIN = process.env.AGY_BIN || findAgy();

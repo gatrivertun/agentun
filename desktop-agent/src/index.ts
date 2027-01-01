@@ -16,7 +16,7 @@ import {
   type HookEvent,
 } from './hookEvents.ts';
 import { TurnWatcher, scanConversations } from './antigravityLog.ts';
-import { CLAUDE_BIN, CLAUDE_PROJECTS_DIR, CODEX_JS, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
+import { AGY_BIN, CLAUDE_BIN, CLAUDE_PROJECTS_DIR, CODEX_JS, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
 import { QuotaPoller, QuotaWatcher, applyQuota } from './quota.ts';
 
 const RELAY_WS_URL = process.env.RELAY_WS_URL ?? '';
@@ -82,7 +82,12 @@ async function buildState(lastPatrolAt: string | null) {
 
 const hookStore = new HookEventStore();
 const turnWatcher = new TurnWatcher();
-const quotaPoller = new QuotaPoller({ codexSessionsDir: CODEX_SESSIONS_DIR, codexJs: CODEX_JS, claudeBin: CLAUDE_BIN });
+const quotaPoller = new QuotaPoller({
+  codexSessionsDir: CODEX_SESSIONS_DIR,
+  codexJs: CODEX_JS,
+  claudeBin: CLAUDE_BIN,
+  agyBin: AGY_BIN,
+});
 const quotaWatcher = new QuotaWatcher();
 const AGENT_NAMES: Record<AgentId, string> = { gemini: 'Gemini', claude: 'Claude', gpt: 'GPT (Codex)' };
 let activeWs: WebSocket | null = null;
@@ -214,7 +219,7 @@ function connect(): void {
 
     if (msg.type === 'patrol_request') {
       const nowIso = new Date().toISOString();
-      pushLog('patrol', '收到手机端刷新请求，已更新三姐妹状态');
+      pushLog('patrol', '收到手机端刷新请求，已更新全部 AI 状态');
       const state = await buildState(nowIso);
       ws.send(JSON.stringify({ type: 'state_update', requestId: msg.requestId ?? null, state }));
       void quotaPoller.refresh(true); // 结果由下一次巡查同步

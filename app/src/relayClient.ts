@@ -111,7 +111,7 @@ export class RelayClient {
         } else if (msg.type === 'transcript_result' && Array.isArray(msg.messages)) {
           this.onTranscript?.(String(msg.conversationId ?? ''), msg.messages as TranscriptItem[]);
         } else if (msg.type === 'agent_event') {
-          const title = String(msg.title ?? '三姐妹工作室');
+          const title = String(msg.title ?? 'AI 工作室');
           const body = String(msg.body ?? '');
           this.onToast(`${title} ${body}`.trim());
         } else if (msg.type === 'error') {

@@ -7,6 +7,7 @@ import type { AgentId, AgentSnapshot, AgentStatus } from './logScanner.ts';
 import {
   QuotaWatcher,
   applyQuota,
+  parseAgyUsage,
   parseClaudeUsage,
   queryClaude,
   queryCodexAppServer,
@@ -56,6 +57,29 @@ test('parses Claude /usage and flags accidental prompts', () => {
   ]);
   assert.equal(parseClaudeUsage(claudeOutput(1)).spentTokens, true);
   assert.equal(parseClaudeUsage('not json\n{"type":"assistant"}').quota, null);
+});
+
+test('parses agy usage as used percent and ignores third-party models', () => {
+  const bucket = (id: string, window: string, remaining_fraction: number, reset_time?: string) => ({ id, window, remaining_fraction, reset_time });
+  // 结构取自 agy 1.6.7 的真实输出
+  const out = JSON.stringify({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          { name: 'Gemini Models', buckets: [bucket('gemini-weekly', 'weekly', 0.23170303, '2027-01-03T17:22:32Z'), bucket('gemini-5h', '5h', 0.843274, '2027-01-01T21:53:56Z')] },
+          { name: 'Claude and GPT models', buckets: [bucket('3p-weekly', 'weekly', 1), bucket('3p-5h', '5h', 1)] },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(parseAgyUsage(out, at(0))!.windows.map((w) => [w.key, w.usedPercent, w.resetsAt]), [
+    ['five_hour', 15.7, '2027-01-01T21:53:56.000Z'],
+    ['weekly', 76.8, '2027-01-03T17:22:32.000Z'],
+  ]);
+  assert.equal(parseAgyUsage('Please sign in'), null);
+  assert.equal(parseAgyUsage('{"status":"ERROR"}'), null);
 });
 
 test('reads the newest Codex limits and skips the empty premium record', () => {

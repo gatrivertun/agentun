@@ -173,21 +173,68 @@ export function parseClaudeUsage(stdout: string): { quota: AgentQuota | null; sp
   return { quota, spentTokens };
 }
 
-export function queryClaude(bin: string, timeoutMs = 60_000): Promise<ReturnType<typeof parseClaudeUsage>> {
+interface RunResult {
+  ok: boolean;
+  stdout: string;
+}
+
+function run(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<RunResult> {
   return new Promise((resolve) => {
-    if (!fs.existsSync(bin)) return resolve({ quota: null, spentTokens: false });
-    // 去掉继承来的 Claude / API 变量，确保用的是本机自己的订阅登录
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([k]) => k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k))
-    );
+    if (!bin || !fs.existsSync(bin)) return resolve({ ok: false, stdout: '' });
     const child = execFile(
       bin,
-      ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
+      args,
       { cwd: os.tmpdir(), env, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-      (_err, stdout) => resolve(parseClaudeUsage(String(stdout)))
+      (err, stdout) => resolve({ ok: !err, stdout: String(stdout) })
     );
     child.stdin?.end();
   });
+}
+
+export async function queryClaude(bin: string, timeoutMs = 60_000): Promise<ReturnType<typeof parseClaudeUsage>> {
+  // 去掉继承来的 Claude / API 变量，确保用的是本机自己的订阅登录
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k))
+  );
+  const args = ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'];
+  return parseClaudeUsage((await run(bin, args, env, timeoutMs)).stdout);
+}
+
+/** 解析 `agy usage --json`。官方给的是“剩余”比例，这里统一换成“已用”。 */
+export function parseAgyUsage(stdout: string, capturedAt = new Date().toISOString()): AgentQuota | null {
+  let root: unknown;
+  try {
+    root = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const data = isObj(root) && isObj(root.command) ? root.command.data : null;
+  const groups = isObj(data) && Array.isArray(data.groups) ? data.groups : [];
+  const windows: QuotaWindow[] = [];
+  for (const group of groups) {
+    for (const b of isObj(group) && Array.isArray(group.buckets) ? group.buckets : []) {
+      // Antigravity 里的 Claude / GPT 模型是另一份额度（3p-*），不算在 Gemini 头上
+      if (!isObj(b) || !String(b.id).startsWith('gemini-') || typeof b.remaining_fraction !== 'number') continue;
+      const key = b.window === '5h' ? 'five_hour' : b.window === 'weekly' ? 'weekly' : null;
+      if (!key) continue;
+      const reset = Date.parse(String(b.reset_time ?? ''));
+      windows.push({
+        key,
+        usedPercent: clampPercent((1 - b.remaining_fraction) * 100),
+        resetsAt: Number.isFinite(reset) && reset > 0 ? new Date(reset).toISOString() : null,
+        windowMinutes: key === 'five_hour' ? FIVE_HOURS : ONE_WEEK,
+      });
+    }
+  }
+  windows.sort((a, b) => a.windowMinutes - b.windowMinutes);
+  return windows.length ? { windows, capturedAt } : null;
+}
+
+export async function queryAgy(bin: string, timeoutMs = 60_000): Promise<AgentQuota | null> {
+  const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  // 没登录时直接查询可能会弹出浏览器，所以先确认登录状态
+  if (!(await run(bin, ['login', '--status'], env, timeoutMs)).ok) return null;
+  return parseAgyUsage((await run(bin, ['usage', '--json'], env, timeoutMs)).stdout);
 }
 
 /** 过了重置时间的窗口按 0% 处理，这样不用重新查询也能准点恢复。 */
@@ -262,15 +309,22 @@ export class QuotaWatcher {
 const POLL_MS = 15 * 60_000;
 const MANUAL_MIN_GAP_MS = 3 * 60_000;
 
+export interface QuotaSources {
+  codexSessionsDir: string;
+  codexJs: string;
+  claudeBin: string;
+  agyBin: string;
+}
+
 /** 后台定时刷新；查询期间界面继续使用上一次的结果。 */
 export class QuotaPoller {
   readonly quotas: QuotaMap = {};
   private running: Promise<void> | null = null;
   private lastRun = 0;
   private claudeDisabled = false;
-  private opts: { codexSessionsDir: string; codexJs: string; claudeBin: string };
+  private opts: QuotaSources;
 
-  constructor(opts: { codexSessionsDir: string; codexJs: string; claudeBin: string }) {
+  constructor(opts: QuotaSources) {
     this.opts = opts;
   }
 
@@ -283,7 +337,7 @@ export class QuotaPoller {
     if (this.running) return this.running;
     if (nowMs - this.lastRun < (manual ? MANUAL_MIN_GAP_MS : POLL_MS)) return Promise.resolve();
     this.lastRun = nowMs;
-    this.running = Promise.all([this.refreshCodex(nowMs), this.refreshClaude()])
+    this.running = Promise.all([this.refreshCodex(nowMs), this.refreshClaude(), this.refreshGemini()])
       .then(() => undefined)
       .finally(() => {
         this.running = null;
@@ -306,6 +360,10 @@ export class QuotaPoller {
       console.error('[desktop-agent] /usage 被当成普通提问执行，已停止自动查询 Claude 额度');
     }
     this.accept('claude', quota);
+  }
+
+  private async refreshGemini(): Promise<void> {
+    this.accept('gemini', await queryAgy(this.opts.agyBin));
   }
 
   private accept(id: AgentId, quota: AgentQuota | null): void {

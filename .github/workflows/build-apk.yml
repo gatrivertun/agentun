@@ -200,7 +200,7 @@ jobs:
                                       int prev = p.getInt("lastSeq", 0);
                                       if (seq > 0 && seq <= prev) return;
                                       if (seq > 0) p.edit().putInt("lastSeq", seq).apply();
-                                      String title = obj.optString("title", "三姐妹工作室提醒");
+                                      String title = obj.optString("title", "AI 工作室提醒");
                                       String body = obj.optString("body", "状态已更新");
                                       postHighAlert(title, body, seq);
                                   }

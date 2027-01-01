@@ -1,4 +1,4 @@
-﻿# 一键启动三姐妹电脑本地代理（自动加载同目录 .env）
+﻿# 一键启动 agentun 电脑本地代理（自动加载同目录 .env）
 $envFile = Join-Path $PSScriptRoot ".env"
 if (Test-Path $envFile) {
   Get-Content $envFile | ForEach-Object {

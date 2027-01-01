@@ -262,7 +262,7 @@ export class MonitorHub {
 
     if (msg.type === 'agent_event') {
       const seq = await this.publishEvent(msg);
-      const title = String(msg.title ?? '三姐妹工作室提醒');
+      const title = String(msg.title ?? 'AI 工作室提醒');
       const body = String(msg.body ?? '状态已更新');
       await this.sendFcmPush(title, body, seq).catch((err) => console.error('FCM push failed:', err));
       return;

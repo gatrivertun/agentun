@@ -1,4 +1,4 @@
-# 三姐妹二次元工作室 · 2 分钟上线与 APK 打包指南
+# agentun AI 工作室 · 2 分钟上线与 APK 打包指南
 
 ## 1. 部署 Cloudflare Worker 远程中转（英国直连，免费）
 ```powershell
@@ -11,7 +11,7 @@ npx.cmd wrangler deploy
 ```
 部署后会得到你的专属地址：`wss://tunsagent-relay.<你的子域名>.workers.dev`
 
-## 2. 启动电脑本地代理（读取三边 CLI 日志 + 接收手机端 Antigravity 指令）
+## 2. 启动电脑本地代理（读取各 CLI 日志 + 接收手机端 Antigravity 指令）
 ```powershell
 cd D:\项目\tunsagent\desktop-agent
 npm.cmd install

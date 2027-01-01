@@ -85,7 +85,10 @@ export function quotaView(quota: AgentQuota, nowMs = Date.now()): QuotaView {
   const worst = windows.reduce((a, b) => (RANK.indexOf(b.level) > RANK.indexOf(a.level) ? b : a));
   const scope = worst.label === '每周' ? '本周' : '这 5 小时';
   const verdict = {
-    ok: '节奏很稳，重置前够用',
+    // 刚越过竖线一点点：不算偏快，但也不能说很稳
+    ok: windows.some((w) => w.elapsed !== null && w.elapsed >= SETTLE_PERCENT && w.used > w.elapsed)
+      ? '刚好踩着线，省着点用'
+      : '节奏很稳，重置前够用',
     fast: `${scope}用得偏快，悠着点`,
     low: `${scope}快用完了，重要的活先安排`,
     out: `已用完，${blockedUntil(quota, nowMs)} 恢复`,

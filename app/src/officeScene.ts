@@ -128,7 +128,7 @@ interface SisterRig {
 
 const CHATTER_SCRIPTS: { speaker: AgentId; text: string }[][] = [
   [
-    { speaker: 'gemini', text: 'Claude 姐姐，这版代码边界情况稳不稳呀？✨' },
+    { speaker: 'gemini', text: 'Claude，这版代码边界情况稳不稳呀？✨' },
     { speaker: 'claude', text: '放心啦，我都逐行核对过了 🌻' },
     { speaker: 'gpt', text: '单测全绿！今晚奖励自己一把游戏！' },
   ],
@@ -983,7 +983,7 @@ export class OfficeScene {
     const lead = uniqueTargets[0];
     const msg =
       uniqueTargets.length === 3
-        ? '收到老大广播！三姐妹全员立刻开工 ✨'
+        ? '收到老大广播！全员立刻开工 ✨'
         : '收到老大指令！我立刻开工 ✨';
     this.showBubbleFor(lead, msg, 'high');
   }

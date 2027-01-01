@@ -3,7 +3,7 @@ import { listAntigravityConversations } from './antigravityClient.ts';
 import { CLAUDE_PROJECTS_DIR, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
 
 async function main() {
-  console.log('=== 1. 三边 CLI 日志实时扫描测试 ===');
+  console.log('=== 1. 各 CLI 日志实时扫描测试 ===');
   const agents = scanAllAgents({
     claudeDir: CLAUDE_PROJECTS_DIR,
     codexDir: CODEX_SESSIONS_DIR,

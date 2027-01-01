@@ -373,7 +373,7 @@ function openSettingsModal(): void {
 
   body.innerHTML = `
     <div class="settings-scroll">
-      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 三姐妹额度（已用）</div>
+      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 AI 额度（已用）</div>
       <div id="quota-list" class="quota-list">${renderQuotaCards()}</div>
       <div class="quota-legend"><i></i>竖线是时间进度，色条没超过它就够用</div>
 
@@ -880,7 +880,7 @@ function renderDrawerBody(): void {
 
       const lower = text.toLowerCase();
       const targets: AgentId[] = [];
-      if (/全员|全部|大家|三姐妹|三兄弟|一起/.test(text)) {
+      if (/全员|全部|大家|所有人|一起/.test(text)) {
         targets.push('gemini', 'claude', 'gpt');
       } else {
         if (/gemini|前端|ui|界面|主控|antigravity/i.test(lower)) targets.push('gemini');
@@ -1112,7 +1112,7 @@ async function bootstrap(): Promise<void> {
     if (bar) bar.style.width = '55%';
     await scene.init();
     if (bar) bar.style.width = '92%';
-    if (sub) sub.textContent = '正在唤醒三姐妹与橘猫…';
+    if (sub) sub.textContent = '正在唤醒工作室伙伴与橘猫…';
     // Wait 2 animation frames so PixiJS finishes first GPU paint before fading splash out!
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (bar) bar.style.width = '100%';
