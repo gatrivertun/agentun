@@ -6,7 +6,7 @@
 - **实时状态驱动动画**：当前开箱支持 **Antigravity（主控）+ Claude Code / Codex (GPT) / Antigravity (Gemini)**，谁在电脑上敲代码、谁干完活去接咖啡、谁闲着在打游戏/看书/躺沙发/上跑步机/撸橘猫，全由真实本地日志驱动，0 额外大模型 Token 消耗；
 - **系统级锁屏强提醒（Firebase FCM v1）**：支持 Antigravity 整轮完工主动调 `POST /notify` 触发 **Firebase FCM 最高优先级推送**（带响铃、震动、顶部横幅，App 切后台/锁屏也能 1 秒必达）；
 - **一键滑出官方 Antigravity 主控**：点右下角 **`⚡ 主控`** 通过深森林绿顶栏 Chrome Custom Tabs 无缝滑出官方 `antigravity.google.com`，共享手机登录态，100% 支持续聊、传图片附件、切模型与 Review 代码；
-- **插件式多工具扩展**：后续可轻松扩展接入 **Cursor / Windsurf / Gemini CLI / OpenCode / Aider** 等任意 AI 工具。
+- **插件式多工具扩展**：可通过 Hook 实验性接入 **Cursor / VS Code Copilot / Windsurf / Kiro / Cline**（见下方状态表），后续可扩展 **Gemini CLI / OpenCode / Aider** 等 AI 工具。
 
 ---
 
@@ -32,8 +32,41 @@
 - **当前开箱支持**：
   - 顶层主控：**Antigravity**（手机端一键内嵌官方移动端）
   - 实时状态监控：**Claude Code CLI**、**OpenAI Codex CLI**、**Antigravity (Gemini)**
-- **如何接入你自己的其他 AI 工具（如 Cursor / Gemini CLI / OpenCode / Aider）**：
+- **IDE Hook 接入（实验性）**：Cursor / VS Code Copilot / Windsurf / Kiro / Cline，见下方状态表
+- **如何接入你自己的其他 AI 工具（如 Gemini CLI / OpenCode / Aider）**：
   - 只需在 `desktop-agent/src/logScanner.ts` 中新增对应工具的本地日志目录扫描逻辑，即可无缝复用整套 Cloudflare 中转、窥屏、工作室动画与 FCM 锁屏推送！
+
+### 多工作台支持状态
+
+状态分三档：**已实机验证**（真实 IDE 触发，手机收到）/ **仅模拟**（只有模拟载荷的自动化测试，真实 IDE 未验证）/ **计划中或暂不支持**。
+
+| 工作台 | 接入方式 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| Antigravity / Claude Code / Codex | 本地日志扫描 | 原有功能 | 不依赖 Hook；可用 `src/selfCheck.ts` 在本机自查 |
+| Cursor | `~/.cursor/hooks.json` | 仅模拟 | 开工、完成、中止、出错 |
+| VS Code Copilot | `~/.copilot/hooks/tunsagent.json` | 仅模拟 | 开工、完成 |
+| Windsurf | `~/.codeium/windsurf/hooks.json` | 仅模拟 ⚠️ | 开工、完成 |
+| Kiro | IDE：`<项目>/.kiro/hooks/`；CLI：agent 配置文件 | 仅模拟 ⚠️ | 开工、完成；需按项目或 agent 安装 |
+| Cline | `文档\Cline\Hooks\<事件名>.ps1` | 仅模拟 ⚠️ | 开工、完成、取消；需确认你的 Cline 版本支持 Windows Hook |
+| Trae | — | 暂不支持 / 待核实 | 尚未核实其是否提供可用的生命周期 Hook |
+
+- ⚠️ 表示配置路径和字段格式尚未与官方文档核对，可能随 IDE 版本变化，请先用 `-WhatIf` 预览。
+- 目前没有任何一家 IDE Hook 达到「已实机验证」。五家 IDE 共用主控（Gemini）角色，且都还不支持「等待批准」提醒。
+
+### 安装 / 卸载 IDE Hook（Windows）
+
+在仓库根目录运行，并保持 `desktop-agent` 处于启动状态：
+
+```powershell
+$hook = '.\desktop-agent\hooks\install-hooks.ps1'
+powershell -ExecutionPolicy Bypass -File $hook -WhatIf      # 检测已装 IDE 并预览，不写任何文件
+powershell -ExecutionPolicy Bypass -File $hook              # 安装到检测到的 Cursor / VS Code / Windsurf
+powershell -ExecutionPolicy Bypass -File $hook -Target Kiro -KiroWorkspace 'D:\你的项目'
+powershell -ExecutionPolicy Bypass -File $hook -Target Cline
+powershell -ExecutionPolicy Bypass -File $hook -Uninstall   # 卸载；Kiro 需另带 -Target Kiro 和安装时的路径参数
+```
+
+原有 Hook 会保留，改动已有文件前会在同目录生成 `.bak-时间戳` 备份；配置文件不是合法 JSON 时不会改动它。Hook 不转发提示词或回复正文。
 
 ---
 

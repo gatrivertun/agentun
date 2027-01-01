@@ -5,6 +5,15 @@ import {
   listAntigravityConversations,
   readLocalTranscript,
 } from './antigravityClient.ts';
+import {
+  DEFAULT_HOOK_PORT,
+  HOOK_EVIDENCE_PREFIX,
+  HookEventStore,
+  agentIdForEvent,
+  startHookServer,
+  toAgentEvent,
+  type HookEvent,
+} from './hookEvents.ts';
 
 const RELAY_WS_URL = process.env.RELAY_WS_URL ?? '';
 const AGENT_TOKEN = process.env.AGENT_TOKEN ?? '';
@@ -57,6 +66,8 @@ async function buildState(lastPatrolAt: string | null) {
     };
   }
 
+  hookStore.overlay(agents);
+
   return {
     desktopOnline: true,
     desktopLastSeen: new Date().toISOString(),
@@ -64,6 +75,39 @@ async function buildState(lastPatrolAt: string | null) {
     agents,
     logs: [...logs],
   };
+}
+
+const hookStore = new HookEventStore();
+let activeWs: WebSocket | null = null;
+const prevStatuses: Partial<Record<AgentId, string>> = {};
+const prevFromHook: Partial<Record<AgentId, boolean>> = {};
+// 中转断线期间的 Hook 通知，重连后补发
+const pendingHookEvents: Record<string, unknown>[] = [];
+
+function rememberStatus(snap: AgentSnapshot): void {
+  prevStatuses[snap.id] = snap.status;
+  prevFromHook[snap.id] = snap.evidence.startsWith(HOOK_EVIDENCE_PREFIX);
+}
+
+async function forwardHookEvent(ev: HookEvent): Promise<void> {
+  pushLog('system', `收到 ${ev.workbenchId} Hook：${ev.kind} · ${ev.project}`);
+  const message = toAgentEvent(ev);
+  const online = activeWs?.readyState === WebSocket.OPEN;
+  if (message) {
+    if (online) activeWs!.send(JSON.stringify(message));
+    else {
+      pendingHookEvents.push(message);
+      if (pendingHookEvents.length > 20) pendingHookEvents.shift();
+    }
+  }
+  if (!online) return; // 重连时会发送包含最新 Hook 状态的完整 state_update
+
+  const state = await buildState(new Date().toISOString());
+  // 同步基线，避免 15 秒巡查对同一次变化重复推送
+  rememberStatus(state.agents[agentIdForEvent(ev)]);
+  if (activeWs?.readyState === WebSocket.OPEN) {
+    activeWs.send(JSON.stringify({ type: 'state_update', requestId: null, state }));
+  }
 }
 
 function connect(): void {
@@ -77,15 +121,14 @@ function connect(): void {
   const ws = new WebSocket(wsUrl);
   let heartbeat: NodeJS.Timeout | null = null;
   let statusWatcher: NodeJS.Timeout | null = null;
-  const prevStatuses: Partial<Record<AgentId, string>> = {};
 
   ws.on('open', async () => {
     console.log('[desktop-agent] 已上线并连接中转服务');
     pushLog('system', '电脑代理已上线');
+    activeWs = ws;
+    for (const message of pendingHookEvents.splice(0)) ws.send(JSON.stringify(message));
     const initial = await buildState(null);
-    (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
-      prevStatuses[id] = initial.agents[id].status;
-    });
+    (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => rememberStatus(initial.agents[id]));
     ws.send(JSON.stringify({ type: 'state_update', requestId: null, state: initial }));
 
     heartbeat = setInterval(() => {
@@ -102,11 +145,14 @@ function connect(): void {
       for (const id of ['gemini', 'claude', 'gpt'] as AgentId[]) {
         const before = prevStatuses[id];
         const after = next.agents[id].status;
+        const beforeFromHook = prevFromHook[id];
+        rememberStatus(next.agents[id]);
         if (before && before !== after) {
           changed = true;
-          prevStatuses[id] = after;
           const name = next.agents[id].name;
-          if (id === 'gemini' && before === 'working' && after === 'done') {
+          if (next.agents[id].evidence.startsWith(HOOK_EVIDENCE_PREFIX)) {
+            // 该变化已由 forwardHookEvent 推送过，这里只同步状态
+          } else if (id === 'gemini' && before === 'working' && after === 'done' && !beforeFromHook) {
             ws.send(
               JSON.stringify({
                 type: 'agent_event',
@@ -218,6 +264,7 @@ function connect(): void {
   });
 
   ws.on('close', () => {
+    if (activeWs === ws) activeWs = null;
     if (heartbeat) clearInterval(heartbeat);
     if (statusWatcher) clearInterval(statusWatcher);
     console.log('[desktop-agent] 连接断开，5 秒后自动重连...');
@@ -230,3 +277,15 @@ function connect(): void {
 }
 
 connect();
+
+// 串行处理，保证“开工 → 完成”按到达顺序发给手机
+let hookChain: Promise<void> = Promise.resolve();
+startHookServer(
+  hookStore,
+  (ev) => {
+    hookChain = hookChain
+      .then(() => forwardHookEvent(ev))
+      .catch((err) => console.error('[desktop-agent] Hook 事件转发失败:', err));
+  },
+  Number(process.env.TUNSAGENT_HOOK_PORT) || DEFAULT_HOOK_PORT
+);

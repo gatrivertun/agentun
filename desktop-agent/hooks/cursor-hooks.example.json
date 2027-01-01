@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      { "command": "node \"__NOTIFY_HOOK__\" --workbench cursor", "timeout": 5 }
+    ],
+    "stop": [
+      { "command": "node \"__NOTIFY_HOOK__\" --workbench cursor", "timeout": 5 }
+    ]
+  }
+}

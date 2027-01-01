@@ -62,6 +62,20 @@ export interface RelaySettings {
   mobileToken: string;
 }
 
+export type WorkbenchId = 'antigravity' | 'cursor' | 'vscode' | 'custom';
+
+export interface WorkbenchPrefs {
+  id: WorkbenchId;
+  customUrl: string;
+}
+
+export const WORKBENCHES: Record<WorkbenchId, { label: string; url: string }> = {
+  antigravity: { label: 'Antigravity', url: 'https://antigravity.google.com' },
+  cursor: { label: 'Cursor', url: 'https://cursor.com/agents' },
+  vscode: { label: 'VS Code Copilot', url: 'https://github.com/copilot/agents' },
+  custom: { label: '自定义 URL', url: '' },
+};
+
 export const STATUS_META: Record<
   AgentStatus,
   { label: string; badgeClass: string; defaultAction: Exclude<AgentAction, 'auto'> }

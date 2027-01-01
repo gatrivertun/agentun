@@ -5,7 +5,16 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { OfficeScene, type SisterAnimState } from './officeScene';
 import { RelayClient, type ConversationItem, type TranscriptItem } from './relayClient';
-import { AGENT_PROFILES, STATUS_META, type AgentId, type MonitorState, type RelaySettings } from './types';
+import {
+  AGENT_PROFILES,
+  STATUS_META,
+  WORKBENCHES,
+  type AgentId,
+  type MonitorState,
+  type RelaySettings,
+  type WorkbenchId,
+  type WorkbenchPrefs,
+} from './types';
 
 const STORAGE_KEY = 'tunsagent_relay_settings_v1';
 const STATE_CACHE_KEY = 'tunsagent_last_state_v1';
@@ -182,6 +191,58 @@ function savePrefs(p: NotifyPrefs): void {
   }
 }
 
+const WORKBENCH_KEY = 'tunsagent_workbench_v1';
+function loadWorkbench(): WorkbenchPrefs {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(WORKBENCH_KEY) ?? '{}') as Partial<WorkbenchPrefs>;
+    return {
+      id: parsed.id && Object.keys(WORKBENCHES).includes(parsed.id) ? parsed.id : 'antigravity',
+      customUrl: typeof parsed.customUrl === 'string' ? parsed.customUrl : '',
+    };
+  } catch {
+    return { id: 'antigravity', customUrl: '' };
+  }
+}
+let workbench = loadWorkbench();
+
+function saveWorkbench(next: WorkbenchPrefs): void {
+  workbench = next;
+  try {
+    localStorage.setItem(WORKBENCH_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  const btn = document.getElementById('btn-remote');
+  if (btn) btn.title = WORKBENCHES[next.id].label;
+}
+
+/** Returns null when a custom URL is missing or is not http(s). */
+function resolveWorkbenchUrl(): string | null {
+  if (workbench.id !== 'custom') return WORKBENCHES[workbench.id].url;
+  const raw = workbench.customUrl.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+async function openWorkbench(): Promise<void> {
+  const url = resolveWorkbenchUrl();
+  if (!url) {
+    showToast('⚠️ 请先填写有效的主控网址（http/https）');
+    openSettingsModal();
+    return;
+  }
+  try {
+    await Browser.open({ url, toolbarColor: '#144a39', presentationStyle: 'popover' });
+  } catch {
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
 let notifSeq = 100;
 const ALERT_CHANNEL_ID = 'agentun_alerts';
 
@@ -319,6 +380,16 @@ function openSettingsModal(): void {
         }
       </div>
 
+      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">⚡ 主控工作台</div>
+      <label class="toggle-row"><span>点主控时打开</span>
+        <select id="set-workbench" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:6px 8px;font-size:12.5px;font-weight:700;color:#3b2a1e;background:#fffaf2;">
+          ${(Object.keys(WORKBENCHES) as WorkbenchId[])
+            .map((id) => `<option value="${id}" ${workbench.id === id ? 'selected' : ''}>${WORKBENCHES[id].label}</option>`)
+            .join('')}
+        </select>
+      </label>
+      <input id="set-workbench-url" type="url" inputmode="url" aria-label="自定义主控网址" placeholder="https://example.com" value="${esc(workbench.customUrl)}" style="display:${workbench.id === 'custom' ? 'block' : 'none'};width:100%;box-sizing:border-box;border:1.5px solid #e5d2ba;border-radius:12px;padding:9px 11px;font-size:12.5px;color:#3b2a1e;background:#fff;" />
+
       <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔔 提醒通知开关</div>
       <label class="toggle-row"><span>✅ 干活完成提醒</span><input id="tog-done" type="checkbox" ${notifyPrefs.onDone ? 'checked' : ''} /></label>
       <label class="toggle-row"><span>✋ 等待审批提醒</span><input id="tog-app" type="checkbox" ${notifyPrefs.onApproval ? 'checked' : ''} /></label>
@@ -372,6 +443,17 @@ function openSettingsModal(): void {
         if (modal.classList.contains('open')) openSettingsModal();
       }
     }, 8000);
+  });
+
+  const workbenchUrlInput = document.getElementById('set-workbench-url') as HTMLInputElement;
+  document.getElementById('set-workbench')!.addEventListener('change', (e) => {
+    const id = (e.target as HTMLSelectElement).value as WorkbenchId;
+    saveWorkbench({ ...workbench, id });
+    workbenchUrlInput.style.display = id === 'custom' ? 'block' : 'none';
+  });
+  // Save on every keystroke: a connection change re-renders this panel and would drop unsaved text
+  workbenchUrlInput.addEventListener('input', () => {
+    saveWorkbench({ ...workbench, customUrl: workbenchUrlInput.value });
   });
 
   const bindToggle = (elId: string, key: keyof NotifyPrefs) => {
@@ -862,7 +944,7 @@ function render(): void {
       </div>
 
       <div class="hud-bottom" style="justify-content: flex-end;">
-        <button class="fab-btn" id="btn-remote" title="Antigravity">
+        <button class="fab-btn" id="btn-remote" title="${WORKBENCHES[workbench.id].label}">
           <span class="ico">⚡</span>
           <span class="lbl">主控</span>
         </button>
@@ -934,20 +1016,8 @@ function render(): void {
     }
   };
 
-  const openOfficialAntigravity = async () => {
-    try {
-      await Browser.open({
-        url: 'https://antigravity.google.com',
-        toolbarColor: '#144a39',
-        presentationStyle: 'popover',
-      });
-    } catch {
-      window.open('https://antigravity.google.com', '_blank', 'noopener');
-    }
-  };
-
   document.getElementById('btn-remote')!.addEventListener('click', () => {
-    void openOfficialAntigravity();
+    void openWorkbench();
   });
   document.getElementById('btn-settings')!.addEventListener('click', () => openSettingsModal());
   const settingsModal = document.getElementById('settings-modal')!;
@@ -958,7 +1028,7 @@ function render(): void {
   });
   document.getElementById('done-banner')!.addEventListener('click', () => {
     document.getElementById('done-banner')!.classList.remove('show');
-    void openOfficialAntigravity();
+    void openWorkbench();
   });
   document.getElementById('btn-close-drawer')!.addEventListener('click', () => toggleDrawer(false));
   drawer.addEventListener('click', (e) => {

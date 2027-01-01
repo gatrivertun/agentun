@@ -1,0 +1,31 @@
+{
+  "_comment": "Kiro 没有单一的 Hook 配置文件，本文件是安装模板，不能整份复制。ide：每个键是一个文件，放进工作区 .kiro/hooks/。cli：把 hooks 合并进 ~/.kiro/agents/<agent>.json。格式未经官方文档联网核对。",
+  "ide": {
+    "tunsagent-prompt.kiro.hook": {
+      "enabled": true,
+      "name": "tunsagent prompt",
+      "description": "Notify tunsagent that a task started",
+      "version": "1",
+      "when": { "type": "promptSubmit" },
+      "then": { "type": "runCommand", "command": "node \"__NOTIFY_HOOK__\" --workbench kiro --event promptSubmit" }
+    },
+    "tunsagent-stop.kiro.hook": {
+      "enabled": true,
+      "name": "tunsagent stop",
+      "description": "Notify tunsagent that the agent finished",
+      "version": "1",
+      "when": { "type": "agentStop" },
+      "then": { "type": "runCommand", "command": "node \"__NOTIFY_HOOK__\" --workbench kiro --event agentStop" }
+    }
+  },
+  "cli": {
+    "hooks": {
+      "userPromptSubmit": [
+        { "command": "node \"__NOTIFY_HOOK__\" --workbench kiro", "timeout_ms": 5000 }
+      ],
+      "stop": [
+        { "command": "node \"__NOTIFY_HOOK__\" --workbench kiro", "timeout_ms": 5000 }
+      ]
+    }
+  }
+}

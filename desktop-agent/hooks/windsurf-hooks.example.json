@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "pre_user_prompt": [
+      {
+        "command": "node \"__NOTIFY_HOOK__\" --workbench windsurf",
+        "powershell": "node \"__NOTIFY_HOOK__\" --workbench windsurf",
+        "show_output": false
+      }
+    ],
+    "post_cascade_response": [
+      {
+        "command": "node \"__NOTIFY_HOOK__\" --workbench windsurf",
+        "powershell": "node \"__NOTIFY_HOOK__\" --workbench windsurf",
+        "show_output": false
+      }
+    ]
+  }
+}

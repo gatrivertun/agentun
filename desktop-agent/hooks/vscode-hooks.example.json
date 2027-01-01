@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "type": "command", "command": "node \"__NOTIFY_HOOK__\" --workbench vscode", "timeout": 5 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "node \"__NOTIFY_HOOK__\" --workbench vscode", "timeout": 5 }
+    ]
+  }
+}
