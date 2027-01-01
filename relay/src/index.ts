@@ -120,6 +120,23 @@ export class MonitorHub {
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
     this.env = env;
+    // 重启后恢复最近事件，断线的手机仍能按 since 补收
+    void state.blockConcurrencyWhile(async () => {
+      this.recentEvents = (await state.storage.get<typeof this.recentEvents>('recent_events')) ?? [];
+      this.eventSeq = this.recentEvents.at(-1)?.seq ?? 0;
+    });
+  }
+
+  /** 分配序号、落盘并广播。序号以秒级时间戳起步，重启或清空存储后也不会变小，否则手机会当旧消息丢弃。 */
+  private async publishEvent(event: Record<string, unknown>): Promise<number> {
+    const seq = Math.max(this.eventSeq + 1, Math.floor(Date.now() / 1000));
+    this.eventSeq = seq;
+    const enriched = { ...event, seq };
+    this.recentEvents.push({ seq, event: enriched });
+    if (this.recentEvents.length > 50) this.recentEvents.shift();
+    this.broadcastToMobiles(enriched);
+    await this.state.storage.put('recent_events', this.recentEvents);
+    return seq;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -129,12 +146,8 @@ export class MonitorHub {
         const body = (await request.json()) as { title?: string; body?: string };
         const title = String(body.title ?? '✅ Antigravity 任务已完成');
         const text = String(body.body ?? '你的任务已全部处理完毕，点击查看结果 ✨');
-        const fcmResult = await this.sendFcmPush(title, text);
-        const seq = ++this.eventSeq;
-        const enriched = { type: 'agent_event', title, body: text, seq };
-        this.recentEvents.push({ seq, event: enriched });
-        if (this.recentEvents.length > 50) this.recentEvents.shift();
-        this.broadcastToMobiles(enriched);
+        const seq = await this.publishEvent({ type: 'agent_event', title, body: text });
+        const fcmResult = await this.sendFcmPush(title, text, seq);
         return Response.json({ ok: true, fcm: fcmResult, seq });
       } catch (err) {
         return Response.json({ ok: false, error: String(err) }, { status: 400 });
@@ -248,14 +261,10 @@ export class MonitorHub {
     }
 
     if (msg.type === 'agent_event') {
-      const seq = ++this.eventSeq;
-      const enriched = { ...msg, seq };
-      this.recentEvents.push({ seq, event: enriched });
-      if (this.recentEvents.length > 50) this.recentEvents.shift();
-      this.broadcastToMobiles(enriched);
+      const seq = await this.publishEvent(msg);
       const title = String(msg.title ?? '三姐妹工作室提醒');
       const body = String(msg.body ?? '状态已更新');
-      void this.sendFcmPush(title, body);
+      await this.sendFcmPush(title, body, seq).catch((err) => console.error('FCM push failed:', err));
       return;
     }
 
@@ -342,7 +351,7 @@ export class MonitorHub {
     }
   }
 
-  private async sendFcmPush(title: string, body: string): Promise<{ sent: boolean; reason?: string }> {
+  private async sendFcmPush(title: string, body: string, seq: number): Promise<{ sent: boolean; reason?: string }> {
     const fcmToken = (await this.state.storage.get<string>('fcm_token')) ?? '';
     if (!fcmToken) return { sent: false, reason: 'no_fcm_token' };
     const auth = await getFcmAccessToken(this.env);
@@ -362,6 +371,7 @@ export class MonitorHub {
             priority: 'HIGH',
             notification: {
               channel_id: 'agentun_alerts',
+              tag: `agentun-${seq}`, // 与手机原生长连接的通知同名，后到的覆盖先到的
               sound: 'default',
               default_vibrate_timings: true,
               notification_priority: 'PRIORITY_MAX',

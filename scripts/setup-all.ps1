@@ -32,40 +32,83 @@ if (Test-Path $EnvFile) {
   }
 }
 
-if (-not $SkipDeploy -and (-not $RelayWsUrl -or -not $AgentToken -or -not $MobileToken)) {
+# PowerShell 5.1 在 Stop 模式下会把外部程序写到 stderr 的普通日志当成异常，所以统一从这里调用
+function Invoke-Wrangler([string[]]$Arguments, [string]$InputText) {
+  $ErrorActionPreference = 'Continue'
+  if ($InputText) { $out = $InputText | & npx.cmd wrangler @Arguments 2>&1 } else { $out = & npx.cmd wrangler @Arguments 2>&1 }
+  return [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Text = (($out | ForEach-Object { "$_" }) -join "`n") }
+}
+
+function Stop-Setup([string]$Message) {
+  Write-Host "ERROR: $Message" -ForegroundColor Red
+  exit 1
+}
+
+function Set-RelaySecret([string]$Name, [string]$Value) {
+  $res = Invoke-Wrangler @('secret', 'put', $Name) $Value
+  if (-not $res.Ok) { Write-Host $res.Text; Stop-Setup "设置 $Name 失败，未修改本机 .env" }
+}
+
+function New-Token([string]$Prefix) { return $Prefix + [guid]::NewGuid().ToString('N') }
+
+function Save-EnvValues([System.Collections.IDictionary]$Values) {
+  # 只更新这几项，保留用户写的其他配置
+  $kept = @()
+  if (Test-Path -LiteralPath $EnvFile) {
+    $kept = @(Get-Content -LiteralPath $EnvFile -Encoding UTF8 | Where-Object { -not $Values.Contains(($_ -split '=', 2)[0].Trim()) })
+  }
+  $lines = $kept + @($Values.Keys | ForEach-Object { "$_=$($Values[$_])" })
+  Set-Content -LiteralPath $EnvFile -Value $lines -Encoding UTF8
+}
+
+if ($RelayWsUrl -and $AgentToken) {
+  Write-Host '[3/5] Reusing existing relay configuration from desktop-agent/.env' -ForegroundColor Green
+  if (-not $MobileToken) {
+    Write-Host '本机没有保存手机密钥，已连接的手机不受影响，不会重新部署或更换密钥。' -ForegroundColor Yellow
+    Write-Host '想生成配对码，可粘贴之前填在 App 里的手机密钥；不需要就直接按回车。'
+    $MobileToken = "$(Read-Host '手机密钥（可留空）')".Trim()
+    if ($MobileToken) { Save-EnvValues ([ordered]@{ MOBILE_TOKEN = $MobileToken }) }
+  }
+} elseif ($SkipDeploy) {
+  Stop-Setup 'desktop-agent/.env 缺少 RELAY_WS_URL 或 AGENT_TOKEN，请去掉 -SkipDeploy 重新运行'
+} else {
   Write-Host '[3/5] Deploying free Cloudflare relay (follow browser login if prompted)...' -ForegroundColor Cyan
   Push-Location $RelayDir
-  if (-not (Test-Path 'node_modules')) { npm.cmd install }
-  npx.cmd wrangler whoami *> $null
-  if ($LASTEXITCODE -ne 0) {
-    npx.cmd wrangler login
-  }
-  $deployOut = npx.cmd wrangler deploy 2>&1 | Out-String
-  Write-Host $deployOut
-  if ($deployOut -match 'https://([a-zA-Z0-9\-\.]+workers\.dev)') {
-    $workerHost = $Matches[1]
-    $RelayWsUrl = "wss://$workerHost/ws/desktop"
-  }
-  if (-not $MobileToken) { $MobileToken = 'agm_' + ([guid]::NewGuid().ToString('N').Substring(0, 20)) }
-  if (-not $AgentToken) { $AgentToken = 'agd_' + ([guid]::NewGuid().ToString('N').Substring(0, 20)) }
+  try {
+    if (-not (Test-Path 'node_modules')) { npm.cmd install }
+    $who = Invoke-Wrangler @('whoami')
+    if (-not $who.Ok -or $who.Text -match 'not authenticated') {
+      npx.cmd wrangler login
+      if ($LASTEXITCODE -ne 0) { Stop-Setup 'Cloudflare 登录未完成' }
+    }
 
-  $MobileToken | npx.cmd wrangler secret put MOBILE_TOKEN | Out-Null
-  $AgentToken | npx.cmd wrangler secret put AGENT_TOKEN | Out-Null
-  Pop-Location
+    # 云端已有密钥说明以前部署过，换密钥会让现有手机和电脑掉线，必须先确认
+    $secrets = Invoke-Wrangler @('secret', 'list')
+    if ($secrets.Ok -and $secrets.Text -match 'MOBILE_TOKEN|AGENT_TOKEN') {
+      Write-Host '检测到 Cloudflare 上已有 relay 密钥。继续会更换密钥，所有已配对设备都要重新配对。' -ForegroundColor Yellow
+      if ("$(Read-Host '确定更换请输入 RESET，其他输入将退出')".Trim() -cne 'RESET') { Stop-Setup '已取消，未做任何改动' }
+    }
 
-  @"
-RELAY_WS_URL=$RelayWsUrl
-AGENT_TOKEN=$AgentToken
-MOBILE_TOKEN=$MobileToken
-"@ | Set-Content -Path $EnvFile -Encoding UTF8
-} else {
-  Write-Host '[3/5] Reusing existing relay configuration from desktop-agent/.env' -ForegroundColor Green
+    $deploy = Invoke-Wrangler @('deploy')
+    Write-Host $deploy.Text
+    if (-not $deploy.Ok) { Stop-Setup 'relay 部署失败' }
+    if ($deploy.Text -notmatch 'https://([a-zA-Z0-9\-\.]+\.workers\.dev)') { Stop-Setup '部署输出里没有找到 workers.dev 地址' }
+    $RelayWsUrl = "wss://$($Matches[1])/ws/desktop"
+
+    $MobileToken = New-Token 'agm_'
+    $AgentToken = New-Token 'agd_'
+    Set-RelaySecret 'MOBILE_TOKEN' $MobileToken
+    Set-RelaySecret 'AGENT_TOKEN' $AgentToken
+    Save-EnvValues ([ordered]@{ RELAY_WS_URL = $RelayWsUrl; AGENT_TOKEN = $AgentToken; MOBILE_TOKEN = $MobileToken })
+  } finally {
+    Pop-Location
+  }
 }
 
 Write-Host '[4/5] Auto-detecting local IDEs and installing Hooks (with backup)...' -ForegroundColor Cyan
 $hookScript = Join-Path $AgentDir 'hooks\install-hooks.ps1'
 if (Test-Path $hookScript) {
-  & powershell -NoProfile -ExecutionPolicy Bypass -File $hookScript
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hookScript
 }
 
 $MobileWsUrl = $RelayWsUrl -replace '/ws/desktop$', '/ws/mobile'
@@ -85,8 +128,4 @@ if ($MobileWsUrl -and $MobileToken) {
 }
 
 Write-Host '[5/5] Starting desktop-agent daemon (keep this window open)...' -ForegroundColor Cyan
-$env:RELAY_WS_URL = $RelayWsUrl
-$env:AGENT_TOKEN = $AgentToken
-Push-Location $AgentDir
-npm.cmd start
-Pop-Location
+& (Join-Path $AgentDir 'start-agent.ps1')

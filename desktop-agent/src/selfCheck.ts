@@ -1,12 +1,13 @@
 import { scanAllAgents } from './logScanner.ts';
 import { listAntigravityConversations } from './antigravityClient.ts';
+import { CLAUDE_PROJECTS_DIR, CODEX_SESSIONS_DIR, GEMINI_AGY_DIR } from './paths.ts';
 
 async function main() {
   console.log('=== 1. 三边 CLI 日志实时扫描测试 ===');
   const agents = scanAllAgents({
-    claudeDir: process.env.CLAUDE_PROJECTS_DIR ?? 'C:\\Users\\59808\\.claude\\projects',
-    codexDir: process.env.CODEX_SESSIONS_DIR ?? 'C:\\Users\\59808\\.codex\\sessions',
-    geminiDir: process.env.GEMINI_AGY_DIR ?? 'C:\\Users\\59808\\.gemini\\antigravity',
+    claudeDir: CLAUDE_PROJECTS_DIR,
+    codexDir: CODEX_SESSIONS_DIR,
+    geminiDir: GEMINI_AGY_DIR,
   });
   for (const [id, snap] of Object.entries(agents)) {
     console.log(`- ${id.toUpperCase()}: [${snap.status}] ${snap.summary} (依据: ${snap.evidence})`);

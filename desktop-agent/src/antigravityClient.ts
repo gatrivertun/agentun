@@ -75,7 +75,7 @@ function cleanUserPrompt(raw: string): string {
  */
 export function readLocalTranscript(
   conversationId: string,
-  brainRoot = 'C:\\Users\\59808\\.gemini\\antigravity\\brain',
+  brainRoot: string,
   maxMessages = 40
 ): TranscriptMessage[] {
   if (!conversationId || /[\\/]/.test(conversationId)) return [];
