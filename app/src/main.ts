@@ -19,8 +19,32 @@ import {
 const STORAGE_KEY = 'tunsagent_relay_settings_v1';
 const STATE_CACHE_KEY = 'tunsagent_last_state_v1';
 
+function parsePairingCode(raw: string): RelaySettings | null {
+  const s = raw.trim();
+  if (!s) return null;
+  try {
+    let b64 = s;
+    if (s.includes('c=')) {
+      const m = s.match(/[?&]c=([A-Za-z0-9\-_]+)/);
+      if (m) b64 = m[1];
+    }
+    const padded = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const jsonStr = atob(padded.padEnd(Math.ceil(padded.length / 4) * 4, '='));
+    const obj = JSON.parse(jsonStr) as { u?: string; t?: string };
+    if (obj.u && obj.t) return { relayUrl: obj.u.trim(), mobileToken: obj.t.trim() };
+  } catch {
+    // ignore invalid code
+  }
+  return null;
+}
+
 function loadSettings(): RelaySettings {
   try {
+    const fromUrl = parsePairingCode(window.location.search);
+    if (fromUrl) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(fromUrl));
+      return fromUrl;
+    }
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw) as RelaySettings;
   } catch {
@@ -374,6 +398,7 @@ function openSettingsModal(): void {
           isOnline
             ? `<button id="btn-vpn-logout" style="margin-top:4px;border:1px solid rgba(255,140,140,0.55);background:rgba(255,90,90,0.16);color:#ffd4d4;border-radius:999px;padding:7px 18px;font-size:12px;font-weight:800;cursor:pointer;">注销并断开连接</button>`
             : `<div class="vpn-fields">
+                <input id="set-pair" class="vpn-input" type="text" placeholder="一键配对码（粘贴 agentun://pair?... 自动填写）" />
                 <input id="set-url" class="vpn-input" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${esc(settings.relayUrl)}" />
                 <input id="set-token" class="vpn-input" type="password" placeholder="安全密钥 (Mobile Token)" value="${esc(settings.mobileToken)}" />
               </div>`
@@ -417,6 +442,15 @@ function openSettingsModal(): void {
     relay.updateSettings(settings);
     showToast('已注销并断开家里电脑连接');
     openSettingsModal();
+  });
+
+  document.getElementById('set-pair')?.addEventListener('input', (e) => {
+    const parsed = parsePairingCode((e.target as HTMLInputElement).value);
+    if (parsed) {
+      (document.getElementById('set-url') as HTMLInputElement).value = parsed.relayUrl;
+      (document.getElementById('set-token') as HTMLInputElement).value = parsed.mobileToken;
+      showToast('✨ 已自动识别一键配对码，点电源键即可连接！');
+    }
   });
 
   document.getElementById('btn-set-save')!.addEventListener('click', () => {
