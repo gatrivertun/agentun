@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import qrcode from 'qrcode-generator';
@@ -60,15 +61,64 @@ function openBrowser(url: string): void {
   spawn(cmd as string, args as string[], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }
 
+/** 换掉或补上一项，其余内容原样保留 */
+export function saveEnvValue(file: string, key: string, value: string): void {
+  const lines = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const kept = lines.filter((line) => line.split('=', 1)[0].trim() !== key);
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  fs.writeFileSync(file, [...kept, `${key}=${value}`, ''].join('\r\n'));
+}
+
+export interface KeyTools {
+  confirm: () => Promise<boolean>;
+  /** 把新密钥写进 Cloudflare，成功才返回 true */
+  upload: (key: string) => boolean;
+}
+
+/** 早期版本没把手机密钥存在电脑上。补一把新的：先传到云端，成功后才改本机文件，失败时什么都不变。 */
+export async function createMobileKey(envFile: string, tools: KeyTools): Promise<string | null> {
+  if (!(await tools.confirm())) return null;
+  const key = `agm_${randomBytes(16).toString('hex')}`;
+  if (!tools.upload(key)) return null;
+  saveEnvValue(envFile, 'MOBILE_TOKEN', key);
+  return key;
+}
+
+const wranglerTools: KeyTools = {
+  async confirm() {
+    console.log('这台电脑上没有存手机密钥，需要生成一把新的。\n以前连过的手机要重新扫一次码，电脑端不受影响。');
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await rl.question('按回车继续，输入 n 取消：');
+    rl.close();
+    return !/^n/i.test(answer.trim());
+  },
+  upload(key) {
+    const cwd = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'relay');
+    // 命令都是写死的，没有拼接外部内容；Windows 上的 npx 是批处理，必须经过 shell
+    const run = (command: string, input?: string) =>
+      spawnSync(command, { cwd, shell: true, encoding: 'utf8', input, stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'] }).status === 0;
+    if (!fs.existsSync(path.join(cwd, 'node_modules')) && !run('npm install --no-audit --no-fund')) return false;
+    const who = spawnSync('npx wrangler whoami', { cwd, shell: true, encoding: 'utf8' });
+    if ((who.status !== 0 || /not authenticated/i.test(`${who.stdout}${who.stderr}`)) && !run('npx wrangler login')) return false;
+    return run('npx wrangler secret put MOBILE_TOKEN', `${key}\n`);
+  },
+};
+
 async function main(): Promise<void> {
   const env = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env');
-  const { RELAY_WS_URL = '', MOBILE_TOKEN = '' } = { ...process.env, ...readEnv(env) };
-  if (!RELAY_WS_URL || !MOBILE_TOKEN) {
-    console.error('还没有手机密钥，请先双击“一键安装.bat”，按提示填好后再来。');
+  const { RELAY_WS_URL = '', MOBILE_TOKEN = '' } = readEnv(env);
+  if (!RELAY_WS_URL) {
+    console.error('这台电脑还没装好，请先双击“一键安装.bat”。');
     process.exitCode = 1;
     return;
   }
-  const { url } = await servePairing(pairingCode(RELAY_WS_URL, MOBILE_TOKEN));
+  const key = MOBILE_TOKEN || (await createMobileKey(env, wranglerTools));
+  if (!key) {
+    console.error('没有生成新密钥，什么都没改。');
+    process.exitCode = 1;
+    return;
+  }
+  const { url } = await servePairing(pairingCode(RELAY_WS_URL, key));
   openBrowser(url);
   console.log(`二维码已在浏览器打开，用手机上的 Agentun 扫码。\n没有自动弹出的话，手动打开：${url}\n10 分钟后自动关闭。`);
   setTimeout(() => process.exit(0), LIFETIME_MS);
