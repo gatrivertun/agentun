@@ -1,24 +1,17 @@
-import { LocalNotifications } from '@capacitor/local-notifications';
-import type { MonitorState, RelaySettings } from './types';
+import type { ChatHost, ChatView, Conversation, Project } from './chat';
+import { t } from './i18n';
+import type { AgentId, MonitorState, RelaySettings } from './types';
 
-export interface ConversationItem {
-  id: string;
-  title: string;
-  updatedAt: string | null;
-  running: boolean;
-}
-
-export interface TranscriptItem {
-  role: 'user' | 'assistant';
-  text: string;
-  timestamp?: string;
+/** 主控对话的回包 */
+export interface ChatHandlers {
+  onList: (host: ChatHost, items: Conversation[], projects: Project[]) => void;
+  onUpdate: (view: ChatView) => void;
+  onError: (requestId: string | null, message: string) => void;
 }
 
 type StateHandler = (state: MonitorState) => void;
-type ToastHandler = (msg: string) => void;
+type ToastHandler = (msg: string, agentId?: AgentId) => void;
 type ConnHandler = (status: 'offline' | 'relay_only' | 'online') => void;
-type ConversationsHandler = (items: ConversationItem[]) => void;
-type TranscriptHandler = (conversationId: string, messages: TranscriptItem[]) => void;
 
 export class RelayClient {
   private ws: WebSocket | null = null;
@@ -28,23 +21,20 @@ export class RelayClient {
   private onState: StateHandler;
   private onToast: ToastHandler;
   private onConn: ConnHandler;
-  private onConversations?: ConversationsHandler;
-  private onTranscript?: TranscriptHandler;
+  private chat: ChatHandlers;
 
   constructor(
     settings: RelaySettings,
     onState: StateHandler,
     onToast: ToastHandler,
     onConn: ConnHandler,
-    onConversations?: ConversationsHandler,
-    onTranscript?: TranscriptHandler
+    chat: ChatHandlers
   ) {
     this.settings = settings;
     this.onState = onState;
     this.onToast = onToast;
     this.onConn = onConn;
-    this.onConversations = onConversations;
-    this.onTranscript = onTranscript;
+    this.chat = chat;
 
     // Auto-reconnect immediately whenever phone wakes up or switches Wi-Fi / 4G / 5G!
     if (typeof window !== 'undefined') {
@@ -106,16 +96,20 @@ export class RelayClient {
           this.onConn(msg.desktopOnline ? 'online' : 'relay_only');
         } else if (msg.type === 'command_result') {
           this.onToast(msg.ok ? `✅ ${msg.message}` : `⚠️ ${msg.message}`);
-        } else if (msg.type === 'conversations_list' && Array.isArray(msg.conversations)) {
-          this.onConversations?.(msg.conversations as ConversationItem[]);
-        } else if (msg.type === 'transcript_result' && Array.isArray(msg.messages)) {
-          this.onTranscript?.(String(msg.conversationId ?? ''), msg.messages as TranscriptItem[]);
+        } else if (msg.type === 'chat_list_result' && Array.isArray(msg.conversations)) {
+          this.chat.onList(msg.host as ChatHost, msg.conversations as Conversation[], (msg.projects ?? []) as Project[]);
+        } else if (msg.type === 'chat_update' && msg.chat) {
+          this.chat.onUpdate(msg.chat as ChatView);
+        } else if (msg.type === 'chat_error') {
+          this.chat.onError(msg.requestId ?? null, String(msg.message ?? ''));
         } else if (msg.type === 'agent_event') {
-          const title = String(msg.title ?? 'AI 工作室');
+          const title = String(msg.title ?? t('工作室', 'Studio'));
           const body = String(msg.body ?? '');
-          this.onToast(`${title} ${body}`.trim());
+          this.onToast(`${title} ${body}`.trim(), msg.agentId as AgentId | undefined);
         } else if (msg.type === 'error') {
-          this.onToast(`⚠️ ${msg.message || '请求失败'}`);
+          const text = this.errorText(msg);
+          if (msg.requestId) this.chat.onError(msg.requestId, text);
+          else this.onToast(`⚠️ ${text}`);
         }
       } catch {
         // ignore invalid payload
@@ -172,33 +166,16 @@ export class RelayClient {
     return true;
   }
 
-  public requestConversations(): boolean {
+  public send(msg: Record<string, unknown>): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(JSON.stringify({ type: 'list_conversations', requestId: String(Date.now()) }));
+    this.ws.send(JSON.stringify(msg));
     return true;
   }
 
-  public requestTranscript(conversationId: string): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(
-      JSON.stringify({ type: 'get_transcript', requestId: String(Date.now()), conversationId })
-    );
-    return true;
-  }
-
-  public sendAntigravityCommand(prompt: string): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      return false;
-    }
-    this.ws.send(
-      JSON.stringify({
-        type: 'antigravity_command',
-        requestId: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-        prompt,
-        title: '手机远程指令',
-      })
-    );
-    return true;
+  private errorText(msg: { code?: string; message?: string }): string {
+    if (msg.code === 'DESKTOP_OFFLINE') return t('电脑当前离线', 'Your computer is offline');
+    if (msg.code === 'UNSUPPORTED_COMMAND') return t('中转服务是旧版本，更新后才能聊天', 'The relay is out of date. Update it to chat');
+    return msg.message || t('请求失败', 'Request failed');
   }
 
   private scheduleReconnect(): void {

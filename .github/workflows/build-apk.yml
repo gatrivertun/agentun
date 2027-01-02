@@ -43,24 +43,16 @@ jobs:
           if [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
           fi
-          # Auto-increment versionCode on every build (v1.1.x!)
+          # 版本名取自 app/package.json；versionCode 每次打包自增，保证能覆盖安装
+          VERSION=$(node -p "require('./package.json').version")
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
-          sed -i "s/versionName \"1.0\"/versionName \"1.1.${{ github.run_number }}\"/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"$VERSION\"/" android/app/build.gradle
           # Eliminate white bottom gesture navigation bar on Android (true edge-to-edge!)
           if [ -f "android/app/src/main/res/values/styles.xml" ]; then
             sed -i 's|</style>|<item name="android:navigationBarColor">@android:color/transparent</item><item name="android:windowTranslucentNavigation">true</item></style>|' android/app/src/main/res/values/styles.xml
           fi
-          # Apply custom agentun logo (converted to true PNG) to density mipmap folders only
-          if [ -f "public/assets/agentun-logo.jpg" ]; then
-            python3 -c "from PIL import Image; Image.open('public/assets/agentun-logo.jpg').convert('RGBA').save('/tmp/agentun-icon.png')" || cp public/assets/agentun-logo.jpg /tmp/agentun-icon.png
-            for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
-              if [ -d "$dir" ]; then
-                cp /tmp/agentun-icon.png "$dir/ic_launcher.png"
-                cp /tmp/agentun-icon.png "$dir/ic_launcher_round.png"
-                cp /tmp/agentun-icon.png "$dir/ic_launcher_foreground.png"
-              fi
-            done
-          fi
+          # 应用图标和状态栏小图标（由 scripts/make-icons.py 生成）
+          cp -r android-res/. android/app/src/main/res/
 
           # Inject Gotify/ntfy-grade native Android Foreground Service with OkHttp WebSocket + NotificationManager!
           python3 - <<'PY'
@@ -79,6 +71,8 @@ jobs:
           perms = (
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
               '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n'
+              '    <uses-permission android:name="android.permission.CAMERA" />\n'
+              '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n'
               '    <uses-permission android:name="android.permission.WAKE_LOCK" />\n'
           )
           if "FOREGROUND_SERVICE" not in m:
@@ -86,6 +80,9 @@ jobs:
           svc = '        <service android:name=".StudioKeepAliveService" android:foregroundServiceType="dataSync" android:exported="false" />\n'
           if "StudioKeepAliveService" not in m:
               m = m.replace("</application>", svc + "    </application>", 1)
+          fcm_icon = '        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_agentun" />\n'
+          if "default_notification_icon" not in m:
+              m = m.replace("</application>", fcm_icon + "    </application>", 1)
           with open(manifest, "w", encoding="utf-8") as f:
               f.write(m)
 
@@ -157,9 +154,9 @@ jobs:
                           ? new Notification.Builder(this, CH_KEEPALIVE)
                           : new Notification.Builder(this);
                       Notification notif = b
-                          .setContentTitle("🐾 agentun 工作室后台守护中")
+                          .setContentTitle("🐾 Agentun 工作室后台守护中")
                           .setContentText("原生后台长连接已就绪 · 锁屏秒收提醒")
-                          .setSmallIcon(R.mipmap.ic_launcher)
+                          .setSmallIcon(R.drawable.ic_stat_agentun)
                           .setContentIntent(pi)
                           .setOngoing(true)
                           .build();
@@ -241,7 +238,7 @@ jobs:
                       Notification n = b
                           .setContentTitle(title)
                           .setContentText(body)
-                          .setSmallIcon(R.mipmap.ic_launcher)
+                          .setSmallIcon(R.drawable.ic_stat_agentun)
                           .setContentIntent(pi)
                           .setAutoCancel(true)
                           .setPriority(Notification.PRIORITY_HIGH)

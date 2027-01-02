@@ -1,0 +1,63 @@
+walk.webp
+size: 512, 1024
+filter: Linear, Linear
+ahoge
+bounds: 183, 726, 95, 63
+arm_far
+bounds: 329, 281, 130, 65
+arm_near
+bounds: 222, 616, 141, 108
+back_hair
+bounds: 2, 2, 325, 355
+bow
+bounds: 73, 798, 65, 44
+ear_far
+bounds: 451, 703, 57, 51
+ear_near
+bounds: 2, 707, 104, 73
+eyeclosed-l
+bounds: 484, 45, 25, 8
+eyeclosed-r
+bounds: 451, 756, 55, 14
+eyehappy-l
+bounds: 73, 782, 24, 13
+eyehappy-r
+bounds: 135, 844, 45, 18
+eyelash-l
+bounds: 475, 326, 33, 33
+eyelash-r
+bounds: 73, 844, 60, 41
+eyewhite-l
+bounds: 245, 791, 27, 45
+eyewhite-r
+bounds: 460, 616, 50, 47
+face
+bounds: 329, 2, 153, 149
+front_hair
+bounds: 257, 359, 216, 255
+headband
+bounds: 2, 586, 218, 119
+irides-l
+bounds: 484, 2, 21, 41
+irides-r
+bounds: 475, 281, 34, 43
+legwear-l
+bounds: 2, 782, 69, 88
+legwear-r
+bounds: 280, 726, 71, 80
+mouth
+bounds: 491, 665, 19, 8
+neck
+bounds: 460, 665, 29, 36
+p_book
+bounds: 365, 703, 84, 93
+p_cup
+bounds: 183, 791, 60, 60
+shoe-l
+bounds: 365, 616, 93, 85
+shoe-r
+bounds: 108, 707, 73, 89
+tail
+bounds: 329, 153, 179, 126
+topwear
+bounds: 2, 359, 253, 225

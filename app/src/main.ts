@@ -1,21 +1,18 @@
 import './styles.css';
+import { version } from '../package.json';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { OfficeScene, type SisterAnimState } from './officeScene';
-import { blockedUntil, quotaView } from './quota';
-import { RelayClient, type ConversationItem, type TranscriptItem } from './relayClient';
-import {
-  AGENT_PROFILES,
-  STATUS_META,
-  WORKBENCHES,
-  type AgentId,
-  type MonitorState,
-  type RelaySettings,
-  type WorkbenchId,
-  type WorkbenchPrefs,
-} from './types';
+import { ChatPanel, isChatHost } from './chat';
+import { lang, saveLang, t, type Lang } from './i18n';
+import { balanceView, blockedUntil, quotaView } from './quota';
+import { RelayClient } from './relayClient';
+import { scanCode } from './scan';
+import { runSetup } from './setup';
+import { AGENT_TOOLS, HOSTS, hostLabel, hostNote, hostOf, loadTeam, needsPlugin, saveTeam, teamMessage, toolOf, type HostId } from './team';
+import { AGENT_IDS, AGENT_PROFILES, statusLabel, type AgentId, type MonitorState, type RelaySettings } from './types';
 
 const STORAGE_KEY = 'tunsagent_relay_settings_v1';
 const STATE_CACHE_KEY = 'tunsagent_last_state_v1';
@@ -86,87 +83,17 @@ function mapStatusToAnim(status: string): SisterAnimState {
 }
 
 const appEl = document.getElementById('app')!;
-let drawerOpen = false;
-let drawerView: 'list' | 'chat' | 'settings' = 'list';
-let activeConvTitle = '新对话';
-let activeMessages: TranscriptItem[] = [];
-let selectedModel = 'Gemini Neon (Low)';
-let showModelPicker = false;
-let isAiWorking = false;
-
-const MODEL_OPTIONS = [
-  { id: 'Gemini Neon (Low)', label: 'Gemini Neon', tier: 'Low', icon: '✦' },
-  { id: 'Gemini Carbon (Medium)', label: 'Gemini Carbon', tier: 'Medium', icon: '✦' },
-  { id: 'Gemini Helium (Medium)', label: 'Gemini Helium', tier: 'Medium', icon: '✦' },
-  { id: 'Gemini Hydrogen (Medium)', label: 'Gemini Hydrogen', tier: 'Medium', icon: '✦' },
-  { id: 'Orchestrator (Neon)', label: 'Orchestrator (Neon)', tier: 'New', icon: '◉' },
-  { id: 'Orchestrator (Carbon)', label: 'Orchestrator (Carbon)', tier: 'New', icon: '◉' },
-  { id: 'Claude Opus 5.5', label: 'Claude Opus 5.5', tier: 'Medium', icon: '✳' },
-  { id: 'Claude Sonnet 5.5', label: 'Claude Sonnet 5.5', tier: 'Medium', icon: '✳' },
-];
-
-let lastRenderedMsgSig = '';
-
-function renderChatMessagesOnly(): void {
-  const scroll = document.getElementById('chat-scroll');
-  if (!scroll) return;
-  const sig = `${activeMessages.length}:${activeMessages[activeMessages.length - 1]?.text.slice(-30) ?? ''}:${isAiWorking ? 1 : 0}`;
-  if (sig === lastRenderedMsgSig) return;
-  lastRenderedMsgSig = sig;
-
-  scroll.innerHTML = `
-    ${
-      activeMessages.length === 0
-        ? '<div style="margin:auto;text-align:center;color:#70757a;font-size:13.5px;padding:24px;">Ask anything, @ to mention, / for actions ✨</div>'
-        : activeMessages
-            .map((m, idx) =>
-              m.role === 'user'
-                ? `<div class="ag-msg-user">${esc(m.text)}</div>`
-                : `<div class="ag-msg-ai">
-                    <div>${renderMarkdown(m.text)}</div>
-                    <div class="ag-msg-actions">
-                      <button class="ag-copy-btn" data-copy-idx="${idx}" title="复制">📋 复制</button>
-                    </div>
-                  </div>`
-            )
-            .join('')
-    }
-    ${isAiWorking ? '<div class="ag-working">Working…</div>' : ''}
-  `;
-  scroll.querySelectorAll<HTMLButtonElement>('[data-copy-idx]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const msg = activeMessages[Number(btn.dataset.copyIdx)];
-      if (msg) {
-        void navigator.clipboard?.writeText(msg.text);
-        showToast('已复制回复内容');
-      }
-    });
-  });
-  scroll.scrollTop = scroll.scrollHeight;
-}
-function renderMarkdown(raw: string): string {
-  const escaped = esc(raw);
-  // Fenced code blocks
-  const withBlocks = escaped.replace(/```[\w-]*\n?([\s\S]*?)```/g, (_m, code) => `<pre><code>${code.trim()}</code></pre>`);
-  return withBlocks
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/^### (.+)$/gm, '<div style="font-weight:800;font-size:14.5px;margin:8px 0 4px;">$1</div>')
-    .replace(/^- (.+)$/gm, '<div style="padding-left:10px;">• $1</div>')
-    .replace(/\n/g, '<br/>');
-}
 let scene: OfficeScene;
 let relay: RelayClient;
+let chat: ChatPanel;
+const loaded = loadTeam();
+let team = loaded.team;
 let settings = loadSettings();
 let latestState: MonitorState | null = null;
 let isRelayOnline = false;
 let isConnecting = false;
 let isAuthExpired = false;
 let connectTimeoutTimer: number | null = null;
-let chatPollTimer: number | null = null;
-let pendingAttachmentName = '';
-let conversations: ConversationItem[] = [];
-let activeConvId = '';
 let toastTimer: number | null = null;
 
 function esc(s: string): string {
@@ -216,35 +143,21 @@ function savePrefs(p: NotifyPrefs): void {
   }
 }
 
-const WORKBENCH_KEY = 'tunsagent_workbench_v1';
-function loadWorkbench(): WorkbenchPrefs {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(WORKBENCH_KEY) ?? '{}') as Partial<WorkbenchPrefs>;
-    return {
-      id: parsed.id && Object.keys(WORKBENCHES).includes(parsed.id) ? parsed.id : 'antigravity',
-      customUrl: typeof parsed.customUrl === 'string' ? parsed.customUrl : '',
-    };
-  } catch {
-    return { id: 'antigravity', customUrl: '' };
-  }
+function updateTeam(next: Partial<typeof team>): void {
+  team = { ...team, ...next };
+  saveTeam(team);
+  syncTeam();
+  refreshHud();
 }
-let workbench = loadWorkbench();
 
-function saveWorkbench(next: WorkbenchPrefs): void {
-  workbench = next;
-  try {
-    localStorage.setItem(WORKBENCH_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
-  }
-  const btn = document.getElementById('btn-remote');
-  if (btn) btn.title = WORKBENCHES[next.id].label;
+/** 告诉电脑端选了谁、在哪个软件里、用什么语言 */
+function syncTeam(): void {
+  relay?.send({ type: 'set_team', team: teamMessage(team) });
 }
 
 /** Returns null when a custom URL is missing or is not http(s). */
-function resolveWorkbenchUrl(): string | null {
-  if (workbench.id !== 'custom') return WORKBENCHES[workbench.id].url;
-  const raw = workbench.customUrl.trim();
+function customUrl(): string | null {
+  const raw = team.customUrl.trim();
   if (!raw) return null;
   try {
     const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
@@ -254,10 +167,20 @@ function resolveWorkbenchUrl(): string | null {
   }
 }
 
-async function openWorkbench(): Promise<void> {
-  const url = resolveWorkbenchUrl();
+/** 右下角的主控按钮：能聊天的直接聊，其他的打开官方网页版 */
+async function openHost(conversationId = ''): Promise<void> {
+  const host = hostOf(team);
+  if (isChatHost(host)) {
+    chat.open(host, conversationId);
+    return;
+  }
+  if (HOSTS[host].mode === 'status') {
+    showToast(t(`${hostLabel(host)} 暂时只能看状态，手机聊天还没开放`, `${hostLabel(host)} shows status only for now. Chat is coming`));
+    return;
+  }
+  const url = host === 'custom' ? customUrl() : HOSTS[host].url!;
   if (!url) {
-    showToast('⚠️ 请先填写有效的主控网址（http/https）');
+    showToast(t('先填一个有效的网址（http/https）', 'Enter a valid link first (http/https)'));
     openSettingsModal();
     return;
   }
@@ -265,6 +188,38 @@ async function openWorkbench(): Promise<void> {
     await Browser.open({ url, toolbarColor: '#144a39', presentationStyle: 'popover' });
   } catch {
     window.open(url, '_blank', 'noopener');
+  }
+}
+
+/** 主控按钮、演示横幅和等批准提醒 */
+function refreshHud(): void {
+  const main = document.getElementById('btn-remote-label');
+  if (main) main.textContent = `${t('主控', 'Control')} · ${hostLabel(hostOf(team))}`;
+  const demo = document.getElementById('demo-bar');
+  if (demo) demo.hidden = isRelayOnline || Boolean(settings.mobileToken);
+  const waiting = chat?.firstWaiting() ?? null;
+  const ask = document.getElementById('ask-bar');
+  if (ask) {
+    ask.hidden = !waiting || chat.isOpen();
+    if (waiting) document.getElementById('ask-text')!.textContent = `${hostLabel(waiting.host)} · ${waiting.approvals[0].detail.split('\n')[0]}`;
+  }
+}
+
+/** 重新打开选人或选主控的界面 */
+async function editTeam(step: 0 | 1): Promise<void> {
+  document.getElementById('settings-modal')!.classList.remove('open');
+  const result = await runSetup(appEl.querySelector<HTMLElement>('.game-viewport')!, team, { step, firstRun: false });
+  if (!result) return;
+  updateTeam({ members: result.members, host: result.host });
+  await scene.setTeam(team.members);
+  applySnapshots();
+}
+
+/** 把电脑发来的状态套到角色身上；没有数据的角色保持原样 */
+function applySnapshots(): void {
+  for (const id of team.members) {
+    const snap = latestState?.agents?.[id];
+    if (snap && snap.status !== 'unknown') scene.setAgentState(id, mapStatusToAnim(snap.status), true);
   }
 }
 
@@ -276,8 +231,8 @@ async function initNotificationChannel(): Promise<void> {
     await LocalNotifications.requestPermissions();
     await LocalNotifications.createChannel({
       id: ALERT_CHANNEL_ID,
-      name: '工作室提醒',
-      description: 'AI 干活完成、等待审批与额度变化提醒',
+      name: t('工作室提醒', 'Studio alerts'),
+      description: t('AI 干活完成、等待审批与额度变化提醒', 'Finished work, approvals and quota changes'),
       importance: 4, // IMPORTANCE_HIGH: pops heads-up banner + sound on Honor/Android!
       visibility: 1,
       vibration: true,
@@ -314,9 +269,8 @@ function showDoneBanner(id: AgentId, summary?: string): void {
   const title = document.getElementById('done-title');
   const desc = document.getElementById('done-desc');
   if (!banner || !title || !desc) return;
-  const badge = AGENT_BADGE[id];
-  title.textContent = `${badge.icon} ${profile.displayName} 干完活啦！`;
-  desc.textContent = summary || '任务已完成并提交，点击查看最新对话结果 ✨';
+  title.textContent = t(`${profile.icon} ${profile.displayName} 干完活啦！`, `${profile.icon} ${profile.displayName} is done!`);
+  desc.textContent = summary || t('任务已完成，点开看看结果 ✨', 'Tap to see the result ✨');
   banner.classList.add('show');
   try {
     navigator.vibrate?.(45);
@@ -330,15 +284,27 @@ function showDoneBanner(id: AgentId, summary?: string): void {
 }
 
 function renderQuotaCards(): string {
-  return (['gemini', 'claude', 'gpt'] as AgentId[])
+  return team.members
     .map((id) => {
       const snap = latestState?.agents?.[id];
-      const title = `<span>${AGENT_BADGE[id].icon} ${AGENT_PROFILES[id].displayName}</span>`;
+      const title = `<span>${AGENT_PROFILES[id].icon} ${AGENT_PROFILES[id].displayName}</span>`;
+      if (id === 'deepseek') {
+        const view = snap?.balance && balanceView(snap.balance);
+        return `
+          <div class="quota-card${snap?.balance && !snap.balance.enough ? ' out' : ''}">
+            <div class="quota-head">${title}<small>${view ? view.updated : t('余额还没接上', 'Balance not connected')}</small></div>
+            ${
+              view
+                ? `<div class="quota-balance"><small>${t('余额', 'Balance')}</small> ${esc(view.amount)}</div>`
+                : `<div class="quota-hint">${t('在电脑端的 .env 里填上 DEEPSEEK_API_KEY 就会显示。密钥只留在你电脑上。', 'Add DEEPSEEK_API_KEY to .env on your computer. The key never leaves it.')}</div>`
+            }
+          </div>`;
+      }
       if (!snap?.quota?.windows?.length) {
         const exhausted = snap?.status === 'quota_exhausted';
         return `
           <div class="quota-card${exhausted ? ' out' : ''}">
-            <div class="quota-head">${title}<small>${exhausted ? '已触限，等待重置' : '额度未接入'}</small></div>
+            <div class="quota-head">${title}<small>${exhausted ? t('已触限，等待重置', 'Limit reached, waiting for reset') : t('额度还没接上', 'Quota not connected')}</small></div>
           </div>`;
       }
       const view = quotaView(snap.quota);
@@ -347,7 +313,7 @@ function renderQuotaCards(): string {
           (w) => `
             <div class="quota-row">
               <span>${w.label}</span>
-              <div class="quota-bar-bg" role="img" aria-label="${w.label}已用 ${w.used}%${w.elapsed === null ? '' : `，时间已过 ${Math.round(w.elapsed)}%`}">
+              <div class="quota-bar-bg" role="img" aria-label="${w.label} ${w.used}%">
                 <div class="quota-bar-fill ${w.level}" style="width:${w.used}%;"></div>
                 ${w.elapsed === null ? '' : `<i class="quota-now" style="left:${w.elapsed.toFixed(1)}%;"></i>`}
               </div>
@@ -366,6 +332,28 @@ function renderQuotaCards(): string {
     .join('');
 }
 
+/** 每个 AI 在哪个软件里。自动读得到的不用管，其余要在电脑上装一次提醒插件 */
+function renderTools(): string {
+  return team.members
+    .map((id) => {
+      const now = toolOf(team, id);
+      return `<div class="set-tool"><div><b>${AGENT_PROFILES[id].displayName}</b>${id === 'deepseek' ? `<em>${t('测试版', 'Beta')}</em>` : ''}
+        ${needsPlugin(now) ? `<small>${t('需要在电脑上装一次提醒插件', 'Needs the alert plugin on your computer')}</small>` : ''}</div>
+        <select data-tool="${id}" aria-label="${AGENT_PROFILES[id].displayName}">${AGENT_TOOLS[id].map((h) => `<option value="${h}" ${h === now ? 'selected' : ''}>${hostLabel(h)}</option>`).join('')}</select></div>`;
+    })
+    .join('');
+}
+
+function bindTools(): void {
+  document.querySelectorAll<HTMLSelectElement>('#set-tools [data-tool]').forEach((sel) =>
+    sel.addEventListener('change', () => {
+      updateTeam({ tools: { ...team.tools, [sel.dataset.tool as AgentId]: sel.value as HostId } });
+      document.getElementById('set-tools')!.innerHTML = renderTools();
+      bindTools();
+    })
+  );
+}
+
 function openSettingsModal(): void {
   const modal = document.getElementById('settings-modal')!;
   const body = document.getElementById('settings-body')!;
@@ -373,62 +361,72 @@ function openSettingsModal(): void {
 
   body.innerHTML = `
     <div class="settings-scroll">
-      <div style="font-size:12px;font-weight:900;color:#144a39;">📊 AI 额度（已用）</div>
+      <div class="set-head">${t('我的团队', 'My team')}</div>
+      <div class="set-team">
+        ${team.members.map((id) => `<img src="./assets/setup/${id}.webp" alt="${AGENT_PROFILES[id].displayName}">`).join('')}
+        <button id="btn-edit-team" class="set-edit">${t('调整', 'Change')}</button>
+      </div>
+      <div id="set-tools">${renderTools()}</div>
+
+      <div class="set-head">${t('主控', 'Control')}</div>
+      <div class="set-row"><span><b>${hostLabel(hostOf(team))}</b><small>${hostNote(hostOf(team))}</small></span>
+        <button id="btn-edit-host" class="set-edit">${t('换一个', 'Change')}</button></div>
+      <label class="toggle-row"><span>${t('改用自己的网址', 'Use my own link')}</span><input id="set-own-url" type="checkbox" ${hostOf(team) === 'custom' ? 'checked' : ''} /></label>
+      <input id="set-workbench-url" class="set-url" type="url" inputmode="url" aria-label="${t('自己的网址', 'My own link')}" placeholder="https://example.com" value="${esc(team.customUrl)}" ${hostOf(team) === 'custom' ? '' : 'hidden'} />
+
+      <div style="font-size:12px;font-weight:900;color:#144a39;">${t('📊 额度和余额', '📊 Quota and balance')}</div>
       <div id="quota-list" class="quota-list">${renderQuotaCards()}</div>
-      <div class="quota-legend"><i></i>竖线是时间进度，色条没超过它就够用</div>
+      <div class="quota-legend"><i></i>${t('竖线是时间进度，色条没超过它就够用', 'The line is time passed. Stay left of it and you are fine')}</div>
 
       <div class="vpn-card">
-        <button id="btn-set-save" class="vpn-orb ${isOnline ? 'online' : isConnecting ? 'connecting' : isAuthExpired ? 'error' : ''}" title="${isOnline ? '已连接家里电脑' : '点击连接家里电脑'}">
+        <button id="btn-set-save" class="vpn-orb ${isOnline ? 'online' : isConnecting ? 'connecting' : isAuthExpired ? 'error' : ''}" title="${isOnline ? t('已连接电脑', 'Connected') : t('点击连接电脑', 'Connect')}">
           ${isOnline ? '✓' : isConnecting ? '◌' : '⏻'}
         </button>
         <div class="vpn-status-title">${
           isOnline
-            ? '🟢 已连接家里电脑'
+            ? t('🟢 已连接电脑', '🟢 Connected to your computer')
             : isConnecting
-              ? '正在握手连接家里电脑…'
+              ? t('正在连接电脑…', 'Connecting…')
               : isAuthExpired
-                ? '⚠️ 登录已过期，请重新连接'
-                : '点击上方按钮连接家里电脑'
+                ? t('⚠️ 连不上，请检查后重试', '⚠️ Could not connect, please check and retry')
+                : t('还没连接电脑', 'Not connected yet')
         }</div>
         <div class="vpn-status-sub">${
           isOnline
-            ? '保持在线中 · 只有点击下方注销才会退出'
+            ? t('一直保持在线，点下面的按钮才会退出', 'Stays online until you sign out below')
             : isConnecting
-              ? '正在验证中转密钥，请稍候…'
+              ? t('正在验证密钥，请稍候…', 'Checking the key…')
               : isAuthExpired
-                ? '连接凭证已失效或长时间断线，请重新登录'
-                : '填好中转地址与密钥后点电源键一键连接'
+                ? t('地址或密钥不对，或者电脑端没开', 'Wrong address or key, or the desktop app is not running')
+                : t('扫电脑上的二维码，或粘贴配对码再点电源键', 'Scan the code on your computer, or paste it and tap the power button')
         }</div>
         ${
           isOnline
-            ? `<button id="btn-vpn-logout" style="margin-top:4px;border:1px solid rgba(255,140,140,0.55);background:rgba(255,90,90,0.16);color:#ffd4d4;border-radius:999px;padding:7px 18px;font-size:12px;font-weight:800;cursor:pointer;">注销并断开连接</button>`
-            : `<div class="vpn-fields">
-                <input id="set-pair" class="vpn-input" type="text" placeholder="一键配对码（粘贴 agentun://pair?... 自动填写）" />
+            ? `<button id="btn-vpn-logout" style="margin-top:4px;border:1px solid rgba(255,140,140,0.55);background:rgba(255,90,90,0.16);color:#ffd4d4;border-radius:999px;padding:7px 18px;font-size:12px;font-weight:800;cursor:pointer;">${t('注销并断开', 'Sign out')}</button>`
+            : `<button id="btn-scan" class="vpn-scan">${t('扫码连接', 'Scan to connect')}</button>
+              <div class="vpn-fields">
+                <input id="set-pair" class="vpn-input" type="text" placeholder="${t('配对码（粘贴 agentun://pair?… 自动填好）', 'Pairing code (paste agentun://pair?…)')}" />
                 <input id="set-url" class="vpn-input" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${esc(settings.relayUrl)}" />
-                <input id="set-token" class="vpn-input" type="password" placeholder="安全密钥 (Mobile Token)" value="${esc(settings.mobileToken)}" />
+                <input id="set-token" class="vpn-input" type="password" placeholder="${t('安全密钥', 'Key')} (Mobile Token)" value="${esc(settings.mobileToken)}" />
               </div>`
         }
       </div>
 
-      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">⚡ 主控工作台</div>
-      <label class="toggle-row"><span>点主控时打开</span>
-        <select id="set-workbench" style="border:1.5px solid #e5d2ba;border-radius:10px;padding:6px 8px;font-size:12.5px;font-weight:700;color:#3b2a1e;background:#fffaf2;">
-          ${(Object.keys(WORKBENCHES) as WorkbenchId[])
-            .map((id) => `<option value="${id}" ${workbench.id === id ? 'selected' : ''}>${WORKBENCHES[id].label}</option>`)
-            .join('')}
-        </select>
-      </label>
-      <input id="set-workbench-url" type="url" inputmode="url" aria-label="自定义主控网址" placeholder="https://example.com" value="${esc(workbench.customUrl)}" style="display:${workbench.id === 'custom' ? 'block' : 'none'};width:100%;box-sizing:border-box;border:1.5px solid #e5d2ba;border-radius:12px;padding:9px 11px;font-size:12.5px;color:#3b2a1e;background:#fff;" />
+      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">${t('🔔 提醒', '🔔 Alerts')}</div>
+      <label class="toggle-row"><span>${t('✅ 干完活', '✅ Finished work')}</span><input id="tog-done" type="checkbox" ${notifyPrefs.onDone ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>${t('✋ 等你批准', '✋ Needs approval')}</span><input id="tog-app" type="checkbox" ${notifyPrefs.onApproval ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>${t('🔴 额度用完', '🔴 Out of quota')}</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>${t('⚡ 额度恢复', '⚡ Quota is back')}</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
 
-      <div style="font-size:12px;font-weight:900;color:#144a39;margin-top:4px;">🔔 提醒通知开关</div>
-      <label class="toggle-row"><span>✅ 干活完成提醒</span><input id="tog-done" type="checkbox" ${notifyPrefs.onDone ? 'checked' : ''} /></label>
-      <label class="toggle-row"><span>✋ 等待审批提醒</span><input id="tog-app" type="checkbox" ${notifyPrefs.onApproval ? 'checked' : ''} /></label>
-      <label class="toggle-row"><span>🔴 额度耗尽提醒</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
-      <label class="toggle-row"><span>⚡ 额度恢复提醒</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
+      <div class="set-head">${t('语言', 'Language')}</div>
+      <div class="set-lang">
+        ${(['zh', 'en'] as Lang[]).map((l) => `<button class="act-chip${l === lang ? ' active' : ''}" data-lang="${l}" aria-pressed="${l === lang}">${l === 'zh' ? '中文' : 'English'}</button>`).join('')}
+      </div>
 
       <div style="display:flex;gap:8px;margin-top:2px;">
-        <button id="btn-clear-cache" class="act-chip" style="flex:1;">🧹 清理本地缓存</button>
+        <button id="btn-clear-cache" class="act-chip" style="flex:1;">${t('🧹 清理本地缓存', '🧹 Clear local cache')}</button>
       </div>
+      <div class="set-version">Agentun ${version}</div>
     </div>
   `;
 
@@ -445,8 +443,18 @@ function openSettingsModal(): void {
     settings = { ...settings, mobileToken: '' };
     saveSettings(settings);
     relay.updateSettings(settings);
-    showToast('已注销并断开家里电脑连接');
+    showToast(t('已断开电脑', 'Signed out'));
     openSettingsModal();
+  });
+
+  document.getElementById('btn-scan')?.addEventListener('click', () => {
+    void scanCode(appEl.querySelector<HTMLElement>('.game-viewport')!, (text) => text.startsWith('agentun://pair?') && parsePairingCode(text) !== null).then((code) => {
+      const parsed = code && parsePairingCode(code);
+      if (!parsed) return;
+      (document.getElementById('set-url') as HTMLInputElement).value = parsed.relayUrl;
+      (document.getElementById('set-token') as HTMLInputElement).value = parsed.mobileToken;
+      document.getElementById('btn-set-save')!.click(); // 扫到就直接连
+    });
   });
 
   document.getElementById('set-pair')?.addEventListener('input', (e) => {
@@ -454,7 +462,7 @@ function openSettingsModal(): void {
     if (parsed) {
       (document.getElementById('set-url') as HTMLInputElement).value = parsed.relayUrl;
       (document.getElementById('set-token') as HTMLInputElement).value = parsed.mobileToken;
-      showToast('✨ 已自动识别一键配对码，点电源键即可连接！');
+      showToast(t('✨ 配对码已识别，点电源键就能连接', '✨ Pairing code recognised. Tap the power button'));
     }
   });
 
@@ -478,22 +486,30 @@ function openSettingsModal(): void {
       if (!isRelayOnline) {
         isConnecting = false;
         isAuthExpired = true;
-        showToast('⚠️ 登录已过期或密钥无效，请重新连接');
+        showToast(t('⚠️ 连不上电脑，请检查后重试', '⚠️ Could not connect, please check and retry'));
         if (modal.classList.contains('open')) openSettingsModal();
       }
     }, 8000);
   });
 
-  const workbenchUrlInput = document.getElementById('set-workbench-url') as HTMLInputElement;
-  document.getElementById('set-workbench')!.addEventListener('change', (e) => {
-    const id = (e.target as HTMLSelectElement).value as WorkbenchId;
-    saveWorkbench({ ...workbench, id });
-    workbenchUrlInput.style.display = id === 'custom' ? 'block' : 'none';
+  document.getElementById('btn-edit-team')!.addEventListener('click', () => void editTeam(0));
+  document.getElementById('btn-edit-host')!.addEventListener('click', () => void editTeam(1));
+  const urlInput = document.getElementById('set-workbench-url') as HTMLInputElement;
+  document.getElementById('set-own-url')!.addEventListener('change', (e) => {
+    updateTeam({ host: (e.target as HTMLInputElement).checked ? 'custom' : null });
+    openSettingsModal();
   });
-  // Save on every keystroke: a connection change re-renders this panel and would drop unsaved text
-  workbenchUrlInput.addEventListener('input', () => {
-    saveWorkbench({ ...workbench, customUrl: workbenchUrlInput.value });
-  });
+  // 每次输入都保存：连接状态变化会重画这一页，没保存的字会丢
+  urlInput.addEventListener('input', () => updateTeam({ customUrl: urlInput.value }));
+  bindTools();
+  body.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (b.dataset.lang === lang) return;
+      saveLang(b.dataset.lang as Lang);
+      syncTeam();
+      window.setTimeout(() => location.reload(), 150); // 场景里的文字也要换，重新进一次最稳
+    })
+  );
 
   const bindToggle = (elId: string, key: keyof NotifyPrefs) => {
     document.getElementById(elId)!.addEventListener('change', (e) => {
@@ -507,7 +523,7 @@ function openSettingsModal(): void {
 
   document.getElementById('btn-clear-cache')!.addEventListener('click', () => {
     localStorage.removeItem(STATE_CACHE_KEY);
-    showToast('🧹 已清理本地状态缓存');
+    showToast(t('🧹 已清理', '🧹 Cleared'));
   });
 
   modalOpenedAt = performance.now();
@@ -543,12 +559,6 @@ function showToast(msg: string): void {
   }, 2400);
 }
 
-const AGENT_BADGE: Record<AgentId, { icon: string; color: string }> = {
-  gemini: { icon: '🐱', color: '#5c5ce0' },
-  claude: { icon: '🌻', color: '#e07a38' },
-  gpt: { icon: '🐉', color: '#8a6be0' },
-};
-
 interface DialogueItem {
   id: AgentId;
   text: string;
@@ -567,7 +577,7 @@ function renderDialogueBar(): void {
     return;
   }
   const profile = AGENT_PROFILES[activeDialogue.id];
-  const badge = AGENT_BADGE[activeDialogue.id];
+  const badge = AGENT_PROFILES[activeDialogue.id];
   const avatar = document.getElementById('dlg-avatar')!;
   const name = document.getElementById('dlg-name')!;
   const text = document.getElementById('dlg-text')!;
@@ -579,7 +589,7 @@ function renderDialogueBar(): void {
   text.textContent = activeDialogue.text;
   queueEl.innerHTML = dialogueQueue
     .slice(0, 3)
-    .map((q) => `<span class="dlg-dot" style="background:${AGENT_BADGE[q.id].color};">${AGENT_BADGE[q.id].icon}</span>`)
+    .map((q) => `<span class="dlg-dot" style="background:${AGENT_PROFILES[q.id].color};">${AGENT_PROFILES[q.id].icon}</span>`)
     .join('');
   bar.classList.add('visible');
 }
@@ -619,13 +629,13 @@ function openPeekModal(id: AgentId): void {
   const profile = AGENT_PROFILES[id];
   const snap = latestState?.agents?.[id];
   const isLive = isRelayOnline && Boolean(latestState?.desktopOnline);
-  const statusLabel = snap ? STATUS_META[snap.status]?.label ?? snap.status : '待机中';
-  const updatedText = snap?.updatedAt ? new Date(snap.updatedAt).toLocaleTimeString() : '本地缓存';
+  const statusText = snap ? statusLabel(snap.status) : t('待机中', 'Standing by');
+  const updatedText = snap?.updatedAt ? new Date(snap.updatedAt).toLocaleTimeString() : t('本地缓存', 'cached');
 
   // Refresh latest state on demand when opening peek monitor!
   relay?.requestPatrol();
 
-  title.textContent = `🖥️ 偷看 ${profile.displayName} 的电脑屏幕`;
+  title.textContent = t(`🖥️ 偷看 ${profile.displayName} 的电脑屏幕`, `🖥️ ${profile.displayName}'s screen`);
   body.innerHTML = `
     <div class="monitor-frame">
       <div class="mon-top">
@@ -635,12 +645,12 @@ function openPeekModal(id: AgentId): void {
           <span style="background:#27c93f;"></span>
         </div>
         <span style="color:${isLive ? '#7ee0a8' : '#f5b971'};font-weight:800;">
-          ${isLive ? '● LIVE' : '○ 离线演示 / 缓存'} · ${esc(snap?.project ?? 'tunsagent')}
+          ${isLive ? '● LIVE' : t('○ 演示', '○ Demo')} · ${esc(snap?.project ?? 'agentun')}
         </span>
       </div>
-      <div style="color:#7ee0a8;font-weight:700;margin-bottom:4px;">[${esc(statusLabel)}] ${esc(updatedText)}</div>
-      <div style="color:#f5f0e6;white-space:pre-wrap;">${esc(snap?.summary ?? '当前未连接家里电脑，正在本地演示模式待机 ✨')}</div>
-      <div style="color:#8da095;font-size:11px;margin-top:8px;">依据：${esc(snap?.evidence ?? '本地演示状态')}</div>
+      <div style="color:#7ee0a8;font-weight:700;margin-bottom:4px;">[${esc(statusText)}] ${esc(updatedText)}</div>
+      <div style="color:#f5f0e6;white-space:pre-wrap;">${esc(snap?.summary ?? t('还没连接电脑，现在看到的是演示 ✨', 'Not connected yet. This is a demo ✨'))}</div>
+      <div style="color:#8da095;font-size:11px;margin-top:8px;">${t('依据', 'From')}：${esc(snap?.evidence ?? t('演示', 'demo'))}</div>
     </div>
   `;
   modalOpenedAt = performance.now();
@@ -652,7 +662,7 @@ function openInteractModal(id: AgentId): void {
   const body = document.getElementById('peek-body')!;
   const title = document.getElementById('peek-title')!;
   const profile = AGENT_PROFILES[id];
-  const badge = AGENT_BADGE[id];
+  const badge = AGENT_PROFILES[id];
   const isManual = scene.isManualOverride(id);
   const { state, routine } = scene.getAgentVisualState(id);
 
@@ -666,27 +676,27 @@ function openInteractModal(id: AgentId): void {
 
   const cls = (key: string) => `act-chip${activeKey === key ? ' active' : ''}`;
 
-  title.innerHTML = `${badge.icon} ${profile.displayName} <span class="mode-badge ${isManual ? 'manual' : 'auto'}">${isManual ? '手动演示中' : '自动同步中'}</span>`;
+  title.innerHTML = `${badge.icon} ${profile.displayName} <span class="mode-badge ${isManual ? 'manual' : 'auto'}">${isManual ? t('手动', 'Manual') : t('自动同步', 'Auto')}</span>`;
   body.innerHTML = `
-    <div style="font-size:11px;font-weight:800;color:#7a6656;margin-bottom:6px;">工位状态</div>
+    <div style="font-size:11px;font-weight:800;color:#7a6656;margin-bottom:6px;">${t('在工位上', 'At the desk')}</div>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px;">
-      <button class="${cls('typing')}" data-act="typing">⌨️ 干活</button>
-      <button class="${cls('gaming')}" data-act="gaming">🎮 打游戏</button>
-      <button class="${cls('reading')}" data-act="reading">📖 看书</button>
-      <button class="${cls('sleep')}" data-act="sleep">💤 睡觉</button>
+      <button class="${cls('typing')}" data-act="typing">${t('⌨️ 干活', '⌨️ Work')}</button>
+      <button class="${cls('gaming')}" data-act="gaming">${t('🎮 打游戏', '🎮 Games')}</button>
+      <button class="${cls('reading')}" data-act="reading">${t('📖 看书', '📖 Read')}</button>
+      <button class="${cls('sleep')}" data-act="sleep">${t('💤 睡觉', '💤 Sleep')}</button>
     </div>
 
-    <div style="font-size:11px;font-weight:800;color:#7a6656;margin-bottom:6px;">起身去玩</div>
+    <div style="font-size:11px;font-weight:800;color:#7a6656;margin-bottom:6px;">${t('起身走走', 'Get up')}</div>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
-      <button class="${cls('to_coffee')}" data-routine="to_coffee">☕ 接咖啡</button>
-      <button class="${cls('to_bookshelf')}" data-routine="to_bookshelf">📚 拿书</button>
-      <button class="${cls('to_sofa')}" data-routine="to_sofa">🛋️ 躺沙发</button>
-      <button class="${cls('to_treadmill')}" data-routine="to_treadmill">🏃 跑步机</button>
+      <button class="${cls('to_coffee')}" data-routine="to_coffee">${t('☕ 接咖啡', '☕ Coffee')}</button>
+      <button class="${cls('to_bookshelf')}" data-routine="to_bookshelf">${t('📚 拿书', '📚 Books')}</button>
+      <button class="${cls('to_sofa')}" data-routine="to_sofa">${t('🛋️ 躺沙发', '🛋️ Sofa')}</button>
+      <button class="${cls('to_treadmill')}" data-routine="to_treadmill">${t('🏃 跑步机', '🏃 Run')}</button>
     </div>
 
     <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <button class="act-chip primary" data-act="peek">🖥️ 偷看屏幕</button>
-      <button class="act-chip primary" data-act="auto">🔄 恢复自动同步</button>
+      <button class="act-chip primary" data-act="peek">${t('🖥️ 偷看屏幕', '🖥️ Peek')}</button>
+      <button class="act-chip primary" data-act="auto">${t('🔄 恢复自动', '🔄 Auto')}</button>
     </div>
   `;
 
@@ -709,7 +719,7 @@ function openInteractModal(id: AgentId): void {
         scene.clearManualOverride(id);
         const snap = latestState?.agents?.[id];
         if (snap) scene.setAgentState(id, mapStatusToAnim(snap.status), true);
-        enqueueDialogue(id, '已恢复跟随真实状态自动同步 ✨', 'high');
+        enqueueDialogue(id, t('已恢复自动同步 ✨', 'Back in sync ✨'), 'high');
       } else if (act) {
         scene.setAgentState(id, act as SisterAnimState, false);
       } else if (routineVal) {
@@ -723,227 +733,20 @@ function openInteractModal(id: AgentId): void {
   modal.classList.add('open');
 }
 
-function renderDrawerBody(): void {
-  const body = document.getElementById('drawer-body');
-  const title = document.getElementById('drawer-title');
-  const backBtn = document.getElementById('btn-drawer-back') as HTMLButtonElement | null;
-  if (!body || !title || !backBtn) return;
-
-  backBtn.style.display = drawerView === 'list' ? 'none' : 'inline-flex';
-
-  if (drawerView === 'settings') {
-    title.textContent = '⚙️ 连接设置';
-    body.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:8px;">
-        <label style="font-size:11px;font-weight:700;color:#7a6656;">Cloudflare 中转地址</label>
-        <input id="cfg-url" type="text" placeholder="wss://xxx.workers.dev/ws/mobile" value="${settings.relayUrl}" style="border:1.5px solid #e5d2ba;border-radius:12px;padding:9px 11px;font-size:12.5px;background:#fff;" />
-        <label style="font-size:11px;font-weight:700;color:#7a6656;">安全密钥 (Mobile Token)</label>
-        <input id="cfg-token" type="password" placeholder="输入连接密钥" value="${settings.mobileToken}" style="border:1.5px solid #e5d2ba;border-radius:12px;padding:9px 11px;font-size:12.5px;background:#fff;" />
-        <button id="btn-save-cfg" style="margin-top:4px;border:none;border-radius:12px;background:linear-gradient(135deg,#ffbe76,#f08a38);color:#fff;padding:10px;font-size:13px;font-weight:800;cursor:pointer;">保存并自动连接</button>
-      </div>
-    `;
-    document.getElementById('btn-save-cfg')!.addEventListener('click', () => {
-      settings = {
-        relayUrl: (document.getElementById('cfg-url') as HTMLInputElement).value.trim(),
-        mobileToken: (document.getElementById('cfg-token') as HTMLInputElement).value.trim(),
-      };
-      saveSettings(settings);
-      relay.updateSettings(settings);
-      showToast('✅ 配置已保存，正在自动连接...');
-      drawerView = 'list';
-      renderDrawerBody();
-    });
-    return;
-  }
-
-  if (drawerView === 'chat') {
-    title.textContent = activeConvTitle.slice(0, 22);
-    body.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0;';
-    const activeMod = MODEL_OPTIONS.find((m) => m.id === selectedModel) ?? MODEL_OPTIONS[0];
-    body.innerHTML = `
-      <div class="ag-chat-wrap">
-        <div class="ag-messages" id="chat-scroll">
-          ${
-            activeMessages.length === 0
-              ? '<div style="margin:auto;text-align:center;color:#70757a;font-size:13.5px;padding:24px;">Ask anything, @ to mention, / for actions ✨</div>'
-              : activeMessages
-                  .map((m, idx) =>
-                    m.role === 'user'
-                      ? `<div class="ag-msg-user">${esc(m.text)}</div>`
-                      : `<div class="ag-msg-ai">
-                          <div>${renderMarkdown(m.text)}</div>
-                          <div class="ag-msg-actions">
-                            <button class="ag-copy-btn" data-copy-idx="${idx}" title="复制">📋 复制</button>
-                          </div>
-                        </div>`
-                  )
-                  .join('')
-          }
-          ${isAiWorking ? '<div class="ag-working">Working…</div>' : ''}
-        </div>
-
-        ${
-          showModelPicker
-            ? `<div style="border-top:1px solid #e8eaed;background:#fff;max-height:46vh;overflow-y:auto;">
-                <div style="padding:10px 14px;font-size:12px;font-weight:700;color:#5f6368;display:flex;justify-content:space-between;align-items:center;">
-                  <span>Model</span>
-                  <button id="btn-close-models" style="border:none;background:transparent;font-size:15px;cursor:pointer;">✕</button>
-                </div>
-                ${MODEL_OPTIONS.map(
-                  (m) => `
-                  <button class="ag-model-item" data-model-id="${esc(m.id)}">
-                    <span>${m.icon} <strong>${esc(m.label)}</strong> <span style="color:#70757a;font-size:12.5px;margin-left:4px;">${esc(m.tier)}</span></span>
-                    <span style="color:#144a39;font-weight:900;">${m.id === selectedModel ? '✓' : '›'}</span>
-                  </button>`
-                ).join('')}
-              </div>`
-            : ''
-        }
-
-        <div class="ag-composer">
-          ${
-            pendingAttachmentName
-              ? `<div style="font-size:11.5px;color:#144a39;background:#eaf5ef;padding:4px 10px;border-radius:10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><span>📎 ${esc(pendingAttachmentName)}</span><button id="btn-clear-att" style="border:none;background:transparent;color:#144a39;font-weight:900;cursor:pointer;">✕</button></div>`
-              : ''
-          }
-          <textarea id="chat-input" class="ag-textarea" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
-          <div class="ag-composer-bar">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <label for="chat-file" class="ag-icon-btn" style="width:30px;height:30px;font-size:18px;" title="添加附件或图片">＋</label>
-              <input id="chat-file" type="file" accept="image/*,*/*" style="display:none;" />
-              <button id="btn-pick-model" class="ag-model-pill" type="button">${activeMod.icon} ${esc(activeMod.label)} <span style="color:#70757a;">${esc(activeMod.tier)}</span> ▾</button>
-            </div>
-            <button id="btn-chat-send" class="ag-send-btn" title="发送">↑</button>
-          </div>
-        </div>
-      </div>
-    `;
-    const scroll = document.getElementById('chat-scroll');
-    if (scroll) scroll.scrollTop = scroll.scrollHeight;
-
-    body.querySelectorAll<HTMLButtonElement>('[data-copy-idx]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const msg = activeMessages[Number(btn.dataset.copyIdx)];
-        if (msg) {
-          void navigator.clipboard?.writeText(msg.text);
-          showToast('已复制回复内容');
-        }
-      });
-    });
-
-    document.getElementById('btn-pick-model')?.addEventListener('click', () => {
-      showModelPicker = !showModelPicker;
-      renderDrawerBody();
-    });
-    document.getElementById('btn-close-models')?.addEventListener('click', () => {
-      showModelPicker = false;
-      renderDrawerBody();
-    });
-    body.querySelectorAll<HTMLButtonElement>('[data-model-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        selectedModel = btn.dataset.modelId || selectedModel;
-        showModelPicker = false;
-        renderDrawerBody();
-      });
-    });
-
-    document.getElementById('btn-clear-att')?.addEventListener('click', () => {
-      pendingAttachmentName = '';
-      renderDrawerBody();
-    });
-    document.getElementById('chat-file')?.addEventListener('change', (e) => {
-      const f = (e.target as HTMLInputElement).files?.[0];
-      if (f) {
-        pendingAttachmentName = f.name;
-        renderDrawerBody();
-      }
-    });
-
-    document.getElementById('btn-chat-send')!.addEventListener('click', () => {
-      const input = document.getElementById('chat-input') as HTMLTextAreaElement;
-      const rawText = input.value.trim();
-      if (!rawText && !pendingAttachmentName) return;
-      const text = pendingAttachmentName ? `${rawText}\n[附件: ${pendingAttachmentName}]`.trim() : rawText;
-      pendingAttachmentName = '';
-      const ok = relay.sendAntigravityCommand(text);
-      activeMessages.push({ role: 'user', text });
-      if (!ok) {
-        activeMessages.push({ role: 'assistant', text: '⚠️ 当前未连接到家里电脑，请点左上角 ⚙️ 连接后再发送。' });
-        renderDrawerBody();
-        return;
-      }
-      isAiWorking = true;
-      showModelPicker = false;
-      input.value = '';
-      renderChatMessagesOnly();
-      showMegaphoneBroadcast(text);
-
-      const lower = text.toLowerCase();
-      const targets: AgentId[] = [];
-      if (/全员|全部|大家|所有人|一起/.test(text)) {
-        targets.push('gemini', 'claude', 'gpt');
-      } else {
-        if (/gemini|前端|ui|界面|主控|antigravity/i.test(lower)) targets.push('gemini');
-        if (/claude|克劳德|审查|评审|文案/i.test(lower)) targets.push('claude');
-        if (/gpt|codex|后端|数据库|单测|接口/i.test(lower)) targets.push('gpt');
-        if (targets.length === 0) targets.push('gemini');
-      }
-      scene.broadcastBossCommand(targets);
-    });
-    return;
-  }
-
-  // Default: Official-mobile-app-style Conversation List (auto-loaded on open!)
-  body.style.cssText = 'flex:1;overflow-y:auto;padding:12px 14px;';
-  title.textContent = 'Antigravity';
-  body.innerHTML = `
-    <div style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;">
-      ${
-        conversations.length === 0
-          ? '<div style="padding:18px 8px;text-align:center;font-size:12px;color:#8c7765;">连接家里电脑后，你的历史对话会自动显示在这里。<br/>点右上角「＋」可直接发新指令，或点「⚙️」配置连接。</div>'
-          : conversations
-              .map(
-                (c) => `
-        <button data-cid="${esc(c.id)}" data-title="${esc(c.title)}" style="text-align:left;border:1.5px solid #ede0cf;background:#fff;border-radius:14px;padding:10px 12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <div style="min-width:0;">
-            <div style="font-size:12.5px;font-weight:800;color:#3b2a1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(c.title)}</div>
-            <div style="font-size:10.5px;color:#8c7765;margin-top:2px;">${esc(c.id.slice(0, 8))} · 点击查看聊天记录</div>
-          </div>
-          <span style="font-size:10.5px;font-weight:800;color:${c.running ? '#2b9760' : '#8c7765'};flex-shrink:0;">${c.running ? '运行中' : '›'}</span>
-        </button>
-      `
-              )
-              .join('')
-      }
-    </div>
-  `;
-
-  body.querySelectorAll<HTMLButtonElement>('[data-cid]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeConvId = btn.dataset.cid || '';
-      activeConvTitle = btn.dataset.title || '对话详情';
-      activeMessages = [];
-      drawerView = 'chat';
-      renderDrawerBody();
-      relay.requestTranscript(btn.dataset.cid!);
-    });
-  });
-}
-
 function render(): void {
   appEl.innerHTML = `
     <div class="game-viewport">
       <div class="splash-screen" id="splash">
         <img class="splash-logo" src="./assets/agentun-logo.jpg" alt="agentun" />
-        <div class="splash-title">agentun</div>
-        <div class="splash-sub" id="splash-sub">正在推开工作室的门…</div>
+        <div class="splash-title">Agentun</div>
+        <div class="splash-sub" id="splash-sub">${t('正在推开工作室的门…', 'Opening the studio door…')}</div>
         <div class="splash-bar-wrap"><div class="splash-bar" id="splash-bar"></div></div>
       </div>
 
       <div id="scene-host" class="scene-canvas-host"></div>
 
       <!-- Top-Left Settings & Quota Gear Button -->
-      <button class="settings-fab" id="btn-settings" title="设置与额度">⚙️</button>
+      <button class="settings-fab" id="btn-settings" title="${t('设置', 'Settings')}" aria-label="${t('设置', 'Settings')}">⚙️</button>
 
       <!-- Surveillance Camera REC Badge -->
       <div class="rec-badge">
@@ -958,14 +761,14 @@ function render(): void {
           <div id="done-title" style="font-size:12.5px;font-weight:900;color:#144a39;"></div>
           <div id="done-desc" style="font-size:11.5px;color:#5c4330;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
         </div>
-        <button class="done-btn" type="button">查看结果 ›</button>
+        <button class="done-btn" type="button">${t('查看结果', 'See result')} ›</button>
       </div>
 
       <!-- Boss Megaphone Broadcast Overlay -->
       <div class="megaphone-banner" id="megaphone-banner">
         <div class="mega-ico">📢</div>
         <div class="mega-content">
-          <div class="mega-label">老大语音广播 · STUDIO INTERCOM</div>
+          <div class="mega-label">${t('老大语音广播', 'Studio intercom')}</div>
           <div class="mega-text" id="mega-text"></div>
         </div>
       </div>
@@ -982,10 +785,19 @@ function render(): void {
         <div class="dlg-queue" id="dlg-queue"></div>
       </div>
 
+      <div class="demo-bar" id="demo-bar" hidden>
+        <span>${t('还没连接电脑，现在看到的是演示', 'Not connected yet. This is a demo')}</span>
+        <button id="btn-connect">${t('连接电脑', 'Connect')}</button>
+      </div>
+
+      <button class="ask-bar" id="ask-bar" hidden>
+        <b>${t('✋ 等你批准', '✋ Needs your approval')}</b><span id="ask-text"></span>
+      </button>
+
       <div class="hud-bottom" style="justify-content: flex-end;">
-        <button class="fab-btn" id="btn-remote" title="${WORKBENCHES[workbench.id].label}">
+        <button class="fab-btn" id="btn-remote">
           <span class="ico">⚡</span>
-          <span class="lbl">主控</span>
+          <span class="lbl" id="btn-remote-label"></span>
         </button>
       </div>
 
@@ -993,7 +805,7 @@ function render(): void {
       <div class="drawer-backdrop" id="settings-modal">
         <div class="drawer-sheet">
           <div class="drawer-header">
-            <h3>⚙️ 工作室设置与额度</h3>
+            <h3>${t('设置', 'Settings')}</h3>
             <button class="close-btn" id="btn-close-settings">✕</button>
           </div>
           <div id="settings-body"></div>
@@ -1004,59 +816,24 @@ function render(): void {
       <div class="drawer-backdrop" id="peek-modal">
         <div class="drawer-sheet">
           <div class="drawer-header">
-            <h3 id="peek-title">🖥️ 偷看屏幕</h3>
+            <h3 id="peek-title">🖥️</h3>
             <button class="close-btn" id="btn-close-peek">✕</button>
           </div>
           <div id="peek-body"></div>
         </div>
       </div>
 
-      <!-- Fullscreen Mobile Antigravity Chat Drawer -->
-      <div class="drawer-backdrop fullscreen" id="drawer">
-        <div class="drawer-sheet">
-          <div class="ag-topbar">
-            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-              <button class="ag-icon-btn" id="btn-drawer-back" style="display:none;">←</button>
-              <span class="ag-title" id="drawer-title">Antigravity</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:2px;">
-              <button class="ag-icon-btn" id="btn-new-chat" title="新对话">＋</button>
-              <button class="ag-icon-btn" id="btn-open-cfg" title="连接设置">⚙️</button>
-              <button class="ag-icon-btn" id="btn-close-drawer" title="返回工作室">✕</button>
-            </div>
-          </div>
-          <div id="drawer-body"></div>
-        </div>
-      </div>
+      <section class="chat-panel" id="chat-panel" aria-label="${t('主控', 'Control')}" inert></section>
     </div>
   `;
 
-  const drawer = document.getElementById('drawer')!;
   const peekModal = document.getElementById('peek-modal')!;
-  const toggleDrawer = (open: boolean) => {
-    drawerOpen = open;
-    drawer.classList.toggle('open', drawerOpen);
-    if (chatPollTimer) {
-      window.clearInterval(chatPollTimer);
-      chatPollTimer = null;
-    }
-    if (open) {
-      drawerView = 'list';
-      renderDrawerBody();
-      // Auto-sync conversations & agent states silently when opened!
-      relay.requestConversations();
-      relay.requestPatrol();
-      // Poll active chat transcript every 3s while user stays in chat view!
-      chatPollTimer = window.setInterval(() => {
-        if (drawerOpen && drawerView === 'chat' && activeConvId) {
-          relay.requestTranscript(activeConvId);
-        }
-      }, 3000);
-    }
-  };
-
-  document.getElementById('btn-remote')!.addEventListener('click', () => {
-    void openWorkbench();
+  document.getElementById('btn-remote')!.addEventListener('click', () => void openHost());
+  document.getElementById('btn-connect')!.addEventListener('click', () => openConnect());
+  document.getElementById('ask-bar')!.addEventListener('click', () => {
+    const waiting = chat.firstWaiting();
+    if (waiting) chat.open(waiting.host, waiting.conversationId);
+    refreshHud();
   });
   document.getElementById('btn-settings')!.addEventListener('click', () => openSettingsModal());
   const settingsModal = document.getElementById('settings-modal')!;
@@ -1067,25 +844,7 @@ function render(): void {
   });
   document.getElementById('done-banner')!.addEventListener('click', () => {
     document.getElementById('done-banner')!.classList.remove('show');
-    void openWorkbench();
-  });
-  document.getElementById('btn-close-drawer')!.addEventListener('click', () => toggleDrawer(false));
-  drawer.addEventListener('click', (e) => {
-    if (e.target === drawer) toggleDrawer(false);
-  });
-  document.getElementById('btn-drawer-back')!.addEventListener('click', () => {
-    drawerView = 'list';
-    renderDrawerBody();
-  });
-  document.getElementById('btn-new-chat')!.addEventListener('click', () => {
-    activeConvTitle = '新对话';
-    activeMessages = [];
-    drawerView = 'chat';
-    renderDrawerBody();
-  });
-  document.getElementById('btn-open-cfg')!.addEventListener('click', () => {
-    drawerView = 'settings';
-    renderDrawerBody();
+    void openHost();
   });
   document.getElementById('btn-close-peek')!.addEventListener('click', () => peekModal.classList.remove('open'));
   peekModal.addEventListener('click', (e) => {
@@ -1094,15 +853,41 @@ function render(): void {
   });
 }
 
+/** 正开着和她的对话，或者等批准的横幅已经在显示时，不再弹提示条盖住内容 */
+function chatting(id: AgentId): boolean {
+  const host = id === 'gpt' ? 'codex' : id === 'claude' ? 'claude-code' : null;
+  return host !== null && ((chat.isOpen() && hostOf(team) === host) || chat.firstWaiting()?.host === host);
+}
+
+function openConnect(): void {
+  openSettingsModal();
+  // 不用 scrollIntoView：它会连外层画面一起顶上去
+  const box = document.querySelector<HTMLElement>('.settings-scroll');
+  const card = document.querySelector<HTMLElement>('.vpn-card');
+  if (box && card) box.scrollTop += card.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+}
+
 async function bootstrap(): Promise<void> {
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
   render();
+  chat = new ChatPanel(document.getElementById('chat-panel')!, {
+    send: (msg) => relay?.send(msg) ?? false,
+    online: () => isRelayOnline,
+    available: (h) => latestState?.captains?.[h]?.available ?? null,
+    connect: openConnect,
+    toast: showToast,
+    onSent: (host) => scene.broadcastBossCommand([host === 'codex' ? 'gpt' : 'claude']),
+  });
+  // 聊天界面开关、批准处理完，工作室里的提醒跟着变
+  new MutationObserver(refreshHud).observe(document.getElementById('chat-panel')!, { attributes: true, attributeFilter: ['class'] });
+  refreshHud();
   const bar = document.getElementById('splash-bar');
   const sub = document.getElementById('splash-sub');
   const splash = document.getElementById('splash');
   const startedAt = performance.now();
 
   if (bar) bar.style.width = '20%';
-  if (sub) sub.textContent = '正在布置阳光工作室…';
+  if (sub) sub.textContent = t('正在布置阳光工作室…', 'Letting the sunshine in…');
   try {
     scene = new OfficeScene(document.getElementById('scene-host')!, {
       onPeekMonitor: (id) => openPeekModal(id),
@@ -1110,16 +895,26 @@ async function bootstrap(): Promise<void> {
       onDialogue: (id, text, priority) => enqueueDialogue(id, text, priority),
     });
     if (bar) bar.style.width = '55%';
-    await scene.init();
+    // 第一次打开先选团队；场景只加载选中的角色
+    if (loaded.firstRun) {
+      splash?.classList.add('done');
+      const picked = await runSetup(appEl.querySelector<HTMLElement>('.game-viewport')!, team, { step: 0, firstRun: true });
+      splash?.classList.remove('done');
+      // “先逛逛”不算选过，下次打开还会再问
+      if (picked?.skipped) team = { ...team, members: picked.members };
+      else if (picked) updateTeam({ members: picked.members, host: picked.host });
+      refreshHud();
+    }
+    await scene.init(team.members);
     if (bar) bar.style.width = '92%';
-    if (sub) sub.textContent = '正在唤醒工作室伙伴与橘猫…';
+    if (sub) sub.textContent = t('正在唤醒伙伴和橘猫…', 'Waking everyone up, the cat too…');
     // Wait 2 animation frames so PixiJS finishes first GPU paint before fading splash out!
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (bar) bar.style.width = '100%';
-    if (sub) sub.textContent = '欢迎回来，老大 ✨';
+    if (sub) sub.textContent = t('欢迎回来，老大 ✨', 'Welcome back, boss ✨');
   } catch (err) {
-    if (sub) sub.textContent = '部分画面加载异常，正在进入工作室…';
-    showToast('⚠️ 场景初始化遇到小问题，已自动降级进入');
+    if (sub) sub.textContent = t('部分画面没加载出来，先进去看看…', 'Some art did not load, going in anyway…');
+    showToast(t('⚠️ 部分画面没加载出来', '⚠️ Some art did not load'));
     console.error('Scene init error:', err);
   }
 
@@ -1144,16 +939,17 @@ async function bootstrap(): Promise<void> {
       const quotaList = document.getElementById('quota-list');
       if (quotaList) quotaList.innerHTML = renderQuotaCards();
       const newlyWorking: AgentId[] = [];
-      (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
+      scene.setDemo(!state.desktopOnline);
+      team.members.forEach((id) => {
         const nextSnap = state.agents[id];
-        if (!nextSnap) return;
+        if (!nextSnap || nextSnap.status === 'unknown') return;
         const prevStatus = prev?.agents?.[id]?.status;
         const pName = AGENT_PROFILES[id].displayName;
         if (prevStatus === 'quota_exhausted' && nextSnap.status !== 'quota_exhausted') {
           if (notifyPrefs.onQuotaRecovery) {
-            showToast(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`);
-            sendSystemNotification(`⚡ ${pName} 额度已恢复`, '额度已重置，可以继续干活啦 ✨');
-            enqueueDialogue(id, `老大！我的额度恢复啦，随时可以开工 ✨`, 'high');
+            showToast(t(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`, `⚡ ${pName} has quota again ✨`));
+            sendSystemNotification(t(`⚡ ${pName} 额度已恢复`, `⚡ ${pName} has quota again`), t('可以继续干活啦 ✨', 'Ready to work ✨'));
+            enqueueDialogue(id, t('老大！我的额度恢复啦，随时可以开工 ✨', 'Boss! My quota is back, ready when you are ✨'), 'high');
             try {
               navigator.vibrate?.(45);
             } catch {
@@ -1162,25 +958,24 @@ async function bootstrap(): Promise<void> {
           }
         } else if (prevStatus && prevStatus !== 'quota_exhausted' && nextSnap.status === 'quota_exhausted') {
           if (notifyPrefs.onQuota) {
-            showToast(`🔴 ${pName} 额度已用完`);
+            showToast(t(`🔴 ${pName} 额度已用完`, `🔴 ${pName} is out of quota`));
             sendSystemNotification(
-              `🔴 ${pName} 额度已达上限`,
-              blockedUntil(nextSnap.quota) ? `预计 ${blockedUntil(nextSnap.quota)} 恢复` : '等待下一周期重置'
+              t(`🔴 ${pName} 额度已用完`, `🔴 ${pName} is out of quota`),
+              blockedUntil(nextSnap.quota) ? t(`预计 ${blockedUntil(nextSnap.quota)} 恢复`, `Back ${blockedUntil(nextSnap.quota)}`) : t('等待重置', 'Waiting for reset')
             );
           }
         } else if (prevStatus && prevStatus !== 'waiting_approval' && nextSnap.status === 'waiting_approval') {
-          if (notifyPrefs.onApproval) {
-            showToast(`✋ ${pName} 正在等你审批确认`);
-            sendSystemNotification(`✋ ${pName} 正在等你审批`, nextSnap.summary || '请打开主控确认操作');
+          if (notifyPrefs.onApproval && !chatting(id)) {
+            showToast(t(`✋ ${pName} 正在等你批准`, `✋ ${pName} needs your approval`));
+            sendSystemNotification(t(`✋ ${pName} 正在等你批准`, `✋ ${pName} needs your approval`), nextSnap.summary || t('打开主控看看', 'Open the control to check'));
           }
         }
         if (prevStatus && prevStatus !== 'working' && nextSnap.status === 'working') {
           newlyWorking.push(id);
         } else if (prevStatus === 'working' && nextSnap.status === 'done') {
           scene.celebrateTaskDone(id);
-          if (id === 'gemini') {
-            showDoneBanner(id, nextSnap.summary);
-          }
+          // 主控里的那位干完才弹大横幅，其他人只在画面里庆祝
+          if (toolOf(team, id) === hostOf(team) && !chatting(id)) showDoneBanner(id, nextSnap.summary);
         } else {
           scene.setAgentState(id, mapStatusToAnim(nextSnap.status), true);
         }
@@ -1189,10 +984,19 @@ async function bootstrap(): Promise<void> {
         scene.broadcastBossCommand(newlyWorking);
       }
     },
-    (msg) => showToast(msg),
+    (msg, agentId) => {
+      if (!agentId || !chatting(agentId)) showToast(msg);
+    },
     (connState) => {
       const wasOnline = isRelayOnline;
       isRelayOnline = connState === 'online';
+      if (isRelayOnline !== wasOnline) {
+        scene.setDemo(!isRelayOnline);
+        if (isRelayOnline) syncTeam();
+        const host = hostOf(team);
+        if (isChatHost(host)) chat.setHost(host);
+        refreshHud();
+      }
       if (isRelayOnline) {
         isConnecting = false;
         isAuthExpired = false;
@@ -1200,7 +1004,7 @@ async function bootstrap(): Promise<void> {
           window.clearTimeout(connectTimeoutTimer);
           connectTimeoutTimer = null;
         }
-        if (!wasOnline) showToast('🟢 已成功连接家里电脑！');
+        if (!wasOnline) showToast(t('🟢 连上电脑了！', '🟢 Connected!'));
         const sm = document.getElementById('settings-modal');
         if (sm?.classList.contains('open')) openSettingsModal();
       } else if (wasOnline && settings.mobileToken) {
@@ -1211,18 +1015,13 @@ async function bootstrap(): Promise<void> {
         if (sm?.classList.contains('open')) openSettingsModal();
       }
     },
-    (items) => {
-      conversations = items;
-      if (drawerOpen && drawerView === 'list') renderDrawerBody();
-    },
-    (cid, messages) => {
-      if (activeConvId && cid && cid !== activeConvId) return;
-      activeMessages = messages;
-      if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
-        isAiWorking = false;
-      }
-      // ONLY update the message list DOM — NEVER destroy #chat-input / Android IME!
-      if (drawerOpen && drawerView === 'chat') renderChatMessagesOnly();
+    {
+      onList: (host, items, projects) => chat.onList(host, items, projects),
+      onUpdate: (view) => {
+        chat.onUpdate(view);
+        refreshHud();
+      },
+      onError: (requestId, message) => chat.onError(requestId, message),
     }
   );
 
@@ -1230,11 +1029,7 @@ async function bootstrap(): Promise<void> {
     const cached = localStorage.getItem(STATE_CACHE_KEY);
     if (cached) {
       latestState = JSON.parse(cached) as MonitorState;
-      (['gemini', 'claude', 'gpt'] as AgentId[]).forEach((id) => {
-        if (latestState?.agents?.[id]) {
-          scene.setAgentState(id, mapStatusToAnim(latestState.agents[id].status), true);
-        }
-      });
+      applySnapshots();
     }
   } catch {
     // ignore
@@ -1242,21 +1037,16 @@ async function bootstrap(): Promise<void> {
 
   try {
     void CapApp.addListener('backButton', () => {
+      // 设置团队的界面自己处理返回
+      if (!document.dispatchEvent(new Event('agentun-back', { cancelable: true }))) return;
       const settingsM = document.getElementById('settings-modal');
       const peek = document.getElementById('peek-modal');
-      const drawer = document.getElementById('drawer');
       if (settingsM?.classList.contains('open')) {
         settingsM.classList.remove('open');
       } else if (peek?.classList.contains('open')) {
         peek.classList.remove('open');
-      } else if (drawer?.classList.contains('open')) {
-        if (drawerView !== 'list') {
-          drawerView = 'list';
-          renderDrawerBody();
-        } else {
-          drawer.classList.remove('open');
-          drawerOpen = false;
-        }
+      } else if (chat.isOpen()) {
+        chat.back();
       } else {
         void CapApp.exitApp().catch(() => {});
       }
@@ -1287,7 +1077,7 @@ async function bootstrap(): Promise<void> {
       relay.registerPushToken(token.value);
     }).catch(() => {});
     void PushNotifications.addListener('pushNotificationReceived', (notif) => {
-      showToast(`${notif.title ?? '工作室提醒'} ${notif.body ?? ''}`.trim());
+      showToast(`${notif.title ?? t('工作室提醒', 'Studio')} ${notif.body ?? ''}`.trim());
     }).catch(() => {});
   } catch {
     // Web browser environment
