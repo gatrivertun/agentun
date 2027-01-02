@@ -9,13 +9,21 @@ export const CLAUDE_PROJECTS_DIR = process.env.CLAUDE_PROJECTS_DIR || path.join(
 export const CODEX_SESSIONS_DIR = process.env.CODEX_SESSIONS_DIR || path.join(home, '.codex', 'sessions');
 export const GEMINI_AGY_DIR = process.env.GEMINI_AGY_DIR || path.join(home, '.gemini', 'antigravity');
 
+export const DSH_HOME = process.env.DSH_HOME || path.join(home, '.dsh');
+
 const isWindows = process.platform === 'win32';
 const npmGlobal = isWindows
   ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'npm', 'node_modules')
   : '/usr/local/lib/node_modules';
 
 // 额度查询用的官方命令行程序
-export const CLAUDE_BIN = process.env.CLAUDE_BIN || path.join(home, '.local', 'bin', isWindows ? 'claude.exe' : 'claude');
+function findClaude(): string {
+  const exe = isWindows ? 'claude.exe' : 'claude';
+  // 官方安装脚本放在 .local/bin，npm 安装的在全局包目录里
+  const candidates = [path.join(home, '.local', 'bin', exe), path.join(npmGlobal, '@anthropic-ai', 'claude-code', 'bin', exe)];
+  return candidates.find((file) => fs.existsSync(file)) ?? candidates[0];
+}
+export const CLAUDE_BIN = process.env.CLAUDE_BIN || findClaude();
 export const CODEX_JS = process.env.CODEX_JS || path.join(npmGlobal, '@openai', 'codex', 'bin', 'codex.js');
 
 /** winget 装的 agy 在带后缀的目录里，也不一定进了 PATH，所以逐个位置找。 */

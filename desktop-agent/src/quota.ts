@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { t } from './lang.ts';
 import { parseStructuredEvents, readTailLines, type AgentId, type AgentSnapshot } from './logScanner.ts';
 
 // 只通过官方命令和本地日志读额度，不读取、不转发任何登录凭据。
@@ -24,7 +25,7 @@ export type QuotaMap = Partial<Record<AgentId, AgentQuota>>;
 const FIVE_HOURS = 300;
 const ONE_WEEK = 7 * 24 * 60;
 const WARN_PERCENT = 80;
-const LABELS = { five_hour: '5 小时', weekly: '每周' } as const;
+const label = (key: QuotaWindow['key']) => (key === 'five_hour' ? t('5 小时', '5-hour') : t('每周', 'weekly'));
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -257,7 +258,7 @@ export function applyQuota(agents: Record<AgentId, AgentSnapshot>, quotas: Quota
     snap.quota = quota;
     if (isBlocked(quota) && snap.status !== 'working') {
       snap.status = 'quota_exhausted';
-      snap.summary = `${snap.name} 额度已用完`;
+      snap.summary = t(`${snap.name} 额度已用完`, `${snap.name} is out of quota`);
     } else if (!isBlocked(quota) && snap.status === 'quota_exhausted') {
       // 日志最后一条仍是限额错误，但额度其实已经恢复
       const captured = Date.parse(quota.capturedAt);
@@ -265,7 +266,7 @@ export function applyQuota(agents: Record<AgentId, AgentSnapshot>, quotas: Quota
       const resetSince = quotas[id]!.windows.some((w) => w.resetsAt && Date.parse(w.resetsAt) <= nowMs);
       if (resetSince || captured > errorAt) {
         snap.status = 'slacking';
-        snap.summary = `${snap.name} 额度已恢复，可以开工`;
+        snap.summary = t(`${snap.name} 额度已恢复，可以开工`, `${snap.name} has quota again`);
       }
     }
   }
@@ -291,13 +292,12 @@ export class QuotaWatcher {
         const windowId = w.resetsAt ? String(Math.round(Date.parse(w.resetsAt) / 3_600_000)) : null;
         const blocked = w.usedPercent >= 100;
         const high = w.usedPercent >= WARN_PERCENT;
-        const label = LABELS[w.key];
         // 首次读到时只记录基线，避免每次重启守护进程都重复提醒
         if (prev && high && !blocked && prev.warnedFor !== windowId) {
-          alerts.push({ agentId: id, title: `🟠 ${names[id]} ${label}额度已用 ${Math.round(w.usedPercent)}%`, body: '快用完了，重要的活先安排' });
+          alerts.push({ agentId: id, title: t(`🟠 ${names[id]} ${label(w.key)}额度已用 ${Math.round(w.usedPercent)}%`, `🟠 ${names[id]} used ${Math.round(w.usedPercent)}% of its ${label(w.key)} quota`), body: t('快用完了，重要的活先安排', 'Almost out. Do the important work first') });
         }
         if (prev?.wasBlocked && !blocked) {
-          alerts.push({ agentId: id, title: `⚡ ${names[id]} ${label}额度已恢复`, body: '可以继续干活啦 ✨' });
+          alerts.push({ agentId: id, title: t(`⚡ ${names[id]} ${label(w.key)}额度已恢复`, `⚡ ${names[id]} ${label(w.key)} quota is back`), body: t('可以继续干活啦 ✨', 'Ready to work again ✨') });
         }
         this.seen.set(key, { warnedFor: high ? windowId : prev?.warnedFor ?? null, wasBlocked: blocked });
       }

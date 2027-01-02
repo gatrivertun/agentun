@@ -17,7 +17,7 @@ import {
 
 const NOW = Date.parse('2027-01-01T20:00:00Z');
 const at = (min: number) => new Date(NOW + min * 60_000).toISOString();
-const NAMES = { gemini: 'Gemini', claude: 'Claude', gpt: 'GPT' };
+const NAMES = { gemini: 'Gemini', claude: 'Claude', gpt: 'GPT', deepseek: 'DeepSeek' };
 const quota = (five: number, resetMin = 60, weekly = 10): AgentQuota => ({
   capturedAt: at(0),
   windows: [
@@ -113,7 +113,7 @@ test('quota corrects the exhausted status both ways', () => {
     const snap = (id: AgentId): AgentSnapshot => ({
       id, name: id, status, summary: '', project: '-', updatedAt: at(-90), confidence: 'low', evidence: 'log',
     });
-    return { gemini: snap('gemini'), claude: snap('claude'), gpt: snap('gpt') };
+    return { gemini: snap('gemini'), claude: snap('claude'), gpt: snap('gpt'), deepseek: snap('deepseek') };
   };
   const blocked = agents('sleeping');
   applyQuota(blocked, { gpt: quota(100) }, NOW);

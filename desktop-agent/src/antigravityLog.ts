@@ -1,3 +1,4 @@
+import { t } from './lang.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseStructuredEvents, readTailLines, type AgentSnapshot } from './logScanner.ts';
@@ -165,25 +166,25 @@ export function antigravitySnapshot(convs: ConversationTurn[], nowMs = Date.now(
     return {
       ...base,
       status: 'unknown',
-      summary: '未检测到 Antigravity 近期活动',
+      summary: t('未检测到 Antigravity 近期活动', 'No recent Antigravity activity'),
       updatedAt: null,
       confidence: 'low',
-      evidence: '24 小时内无主会话日志',
+      evidence: t('24 小时内无主会话日志', 'no session log in the last 24 hours'),
     };
   }
   const ageMs = Math.max(0, nowMs - top.mtimeMs);
   const view =
     top.state === 'working'
-      ? { status: 'working', summary: top.waitingBackground ? 'Antigravity 正在等待后台任务' : 'Antigravity 主控正在思考与执行中' }
+      ? { status: 'working', summary: top.waitingBackground ? t('Antigravity 正在等待后台任务', 'Antigravity is waiting for background tasks') : t('Antigravity 主控正在思考与执行中', 'Antigravity is thinking and working') }
       : top.state === 'done' && (ageMs < DONE_VISIBLE_MS)
-        ? { status: 'done', summary: 'Antigravity 整轮任务已完成' }
-        : { status: 'sleeping', summary: 'Antigravity 近期空闲' };
+        ? { status: 'done', summary: t('Antigravity 整轮任务已完成', 'Antigravity finished the whole task') }
+        : { status: 'sleeping', summary: t('Antigravity 近期空闲', 'Antigravity is idle') };
   return {
     ...base,
     ...(view as Pick<AgentSnapshot, 'status' | 'summary'>),
     updatedAt: new Date(top.mtimeMs).toISOString(),
     confidence: 'high',
-    evidence: `主会话日志：${top.state} (${Math.round(ageMs / 1000)} 秒前)`,
+    evidence: t(`主会话日志：${top.state} (${Math.round(ageMs / 1000)} 秒前)`, `session log: ${top.state} (${Math.round(ageMs / 1000)}s ago)`),
     activeSessions: convs.length,
   };
 }

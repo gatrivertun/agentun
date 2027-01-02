@@ -1,7 +1,7 @@
-# Install or remove the tunsagent hooks for Cursor / VS Code Copilot / Windsurf / Kiro / Cline.
+# Install or remove the tunsagent hooks for Cursor / VS Code Copilot / Windsurf / Kiro / WorkBuddy / Cline.
 #   Preview   : powershell -ExecutionPolicy Bypass -File install-hooks.ps1 -WhatIf
 #   Install   : powershell -ExecutionPolicy Bypass -File install-hooks.ps1
-#   One IDE   : ... -Target Cursor|VSCode|Windsurf|Kiro|Cline   (skips detection)
+#   One IDE   : ... -Target Cursor|VSCode|Windsurf|Kiro|WorkBuddy|Cline   (skips detection)
 #   Kiro      : ... -Target Kiro -KiroWorkspace <project dir> and/or -KiroAgentFile <agent json>
 #   Uninstall : ... -Uninstall   (Kiro needs the same -KiroWorkspace / -KiroAgentFile)
 # The default target, All, means every detected IDE. Cline is never detected, name it explicitly.
@@ -9,12 +9,13 @@
 # ASCII only on purpose: Windows PowerShell 5.1 misreads UTF-8 scripts without a BOM.
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-  [ValidateSet('All', 'Cursor', 'VSCode', 'Windsurf', 'Kiro', 'Cline')]
+  [ValidateSet('All', 'Cursor', 'VSCode', 'Windsurf', 'Kiro', 'WorkBuddy', 'Cline')]
   [string]$Target = 'All',
   [switch]$Uninstall,
   [string]$CursorFile = (Join-Path $env:USERPROFILE '.cursor\hooks.json'),
   [string]$VSCodeFile = (Join-Path $env:USERPROFILE '.copilot\hooks\tunsagent.json'),
   [string]$WindsurfFile = (Join-Path $env:USERPROFILE '.codeium\windsurf\hooks.json'),
+  [string]$WorkBuddyFile = (Join-Path $env:USERPROFILE '.workbuddy\settings.json'),
   [string]$KiroWorkspace = '',
   [string]$KiroAgentFile = '',
   [string]$ClineHooksDir = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Cline\Hooks')
@@ -62,6 +63,8 @@ function Remove-WithBackup([string]$Path) {
 }
 
 function Test-OwnEntry($Entry) {
+  # WorkBuddy wraps its commands one level deeper, like Claude Code does.
+  foreach ($inner in @($Entry.hooks)) { if ($inner -and (Test-OwnEntry $inner)) { return $true } }
   return ("$($Entry.command)" -like '*notify-hook.mjs*--workbench*') -or ("$($Entry.powershell)" -like '*notify-hook.mjs*--workbench*')
 }
 
@@ -201,6 +204,7 @@ $detectors = [ordered]@{
   VSCode   = { Test-IdeInstalled @("$programs\Microsoft VS Code\Code.exe", "$env:ProgramFiles\Microsoft VS Code\Code.exe") @() '^Microsoft Visual Studio Code\b' }
   Windsurf = { Test-IdeInstalled @("$programs\Windsurf\Windsurf.exe") @('windsurf') '^Windsurf\b' }
   Kiro     = { Test-IdeInstalled @("$programs\Kiro\Kiro.exe") @('kiro', 'kiro-cli') '^Kiro\b' }
+  WorkBuddy = { (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.workbuddy')) -or (Test-IdeInstalled @() @() '^WorkBuddy\b') }
 }
 
 if ($Target -ne 'All') {
@@ -222,6 +226,7 @@ foreach ($name in $targets) {
       'Cursor' { Update-HookFile (Read-Template 'cursor-hooks.example.json') $CursorFile }
       'VSCode' { Update-HookFile (Read-Template 'vscode-hooks.example.json') $VSCodeFile }
       'Windsurf' { Update-HookFile (Read-Template 'windsurf-hooks.example.json') $WindsurfFile }
+      'WorkBuddy' { Update-HookFile (Read-Template 'workbuddy-hooks.example.json') $WorkBuddyFile }
       'Kiro' { Update-Kiro }
       'Cline' { Update-Cline }
     }

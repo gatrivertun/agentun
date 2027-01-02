@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentQuota } from './quota.ts';
+import type { AgentBalance } from './balance.ts';
+import { t } from './lang.ts';
 import { antigravitySnapshot, scanConversations } from './antigravityLog.ts';
 
-export type AgentId = 'gemini' | 'claude' | 'gpt';
+export type AgentId = 'gemini' | 'claude' | 'gpt' | 'deepseek';
+export const AGENT_IDS: AgentId[] = ['gemini', 'claude', 'gpt', 'deepseek'];
 export type AgentStatus =
   | 'unknown'
   | 'working'
@@ -25,6 +28,8 @@ export interface AgentSnapshot {
   evidence: string;
   activeSessions?: number;
   quota?: AgentQuota;
+  /** 按量付费的模型显示余额 */
+  balance?: AgentBalance;
 }
 
 const TAIL_BYTES = 64 * 1024;
@@ -153,11 +158,11 @@ export function classifyFromEvents(
         id,
         name,
         status: 'quota_exhausted',
-        summary: `${project} · 触发额度/限流上限`,
+        summary: `${project} · ${t('触发额度上限', 'hit the usage limit')}`,
         project,
         updatedAt,
         confidence: 'high',
-        evidence: '结构化错误字段命中额度上限',
+        evidence: t('日志里有额度错误', 'usage limit error in the log'),
         activeSessions,
       };
     }
@@ -172,11 +177,11 @@ export function classifyFromEvents(
         id,
         name,
         status: 'waiting_approval',
-        summary: `${project} · 等待确认批准`,
+        summary: `${project} · ${t('等待确认批准', 'waiting for approval')}`,
         project,
         updatedAt,
         confidence: 'medium',
-        evidence: '最新事件包含审批请求',
+        evidence: t('最新事件包含审批请求', 'the last event is an approval request'),
         activeSessions,
       };
     }
@@ -184,11 +189,11 @@ export function classifyFromEvents(
       id,
       name,
       status: 'working',
-      summary: `${project} · 刚刚有活跃输出`,
+      summary: `${project} · ${t('刚刚有活跃输出', 'active just now')}`,
       project,
       updatedAt,
       confidence: 'high',
-      evidence: `日志 ${Math.round(ageMs / 1000)} 秒前更新`,
+      evidence: t(`日志 ${Math.round(ageMs / 1000)} 秒前更新`, `log updated ${Math.round(ageMs / 1000)}s ago`),
       activeSessions,
     };
   }
@@ -198,11 +203,11 @@ export function classifyFromEvents(
       id,
       name,
       status: 'done',
-      summary: `${project} · 本轮刚告一段落`,
+      summary: `${project} · ${t('本轮刚告一段落', 'finished a moment ago')}`,
       project,
       updatedAt,
       confidence: 'medium',
-      evidence: `日志 ${Math.round(ageMs / 60_000)} 分钟前更新`,
+      evidence: t(`日志 ${Math.round(ageMs / 60_000)} 分钟前更新`, `log updated ${Math.round(ageMs / 60_000)} min ago`),
       activeSessions,
     };
   }
@@ -212,11 +217,11 @@ export function classifyFromEvents(
       id,
       name,
       status: 'slacking',
-      summary: `${project} · 暂时空闲摸鱼中`,
+      summary: `${project} · ${t('暂时空闲摸鱼中', 'taking a break')}`,
       project,
       updatedAt,
       confidence: 'low',
-      evidence: `超过 ${Math.round(ageMs / 60_000)} 分钟无新日志`,
+      evidence: t(`超过 ${Math.round(ageMs / 60_000)} 分钟无新日志`, `no new log for ${Math.round(ageMs / 60_000)} min`),
       activeSessions,
     };
   }
@@ -225,13 +230,74 @@ export function classifyFromEvents(
     id,
     name,
     status: 'sleeping',
-    summary: `${project} · 长时间未活动`,
+    summary: `${project} · ${t('长时间未活动', 'quiet for a long time')}`,
     project,
     updatedAt,
     confidence: 'low',
-    evidence: '超过 1 小时无新日志',
+    evidence: t('超过 1 小时无新日志', 'no new log for over an hour'),
     activeSessions,
   };
+}
+
+function emptySnapshot(id: AgentId, name: string): AgentSnapshot {
+  return {
+    id,
+    name,
+    status: 'unknown',
+    summary: t('还没发现它的会话', 'No sessions found yet'),
+    project: '-',
+    updatedAt: null,
+    confidence: 'low',
+    evidence: t('没有找到本地日志', 'no local log found'),
+  };
+}
+
+/** 日志目录名把中文和符号都换成了横杠，所以用日志里记的真实路径取文件夹名 */
+function projectOf(events: Record<string, unknown>[], fallback: string): string {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const payload = events[i].payload as { cwd?: unknown } | undefined;
+    const cwd = events[i].cwd ?? payload?.cwd;
+    if (typeof cwd === 'string' && cwd) return cwd.split(/[\\/]/).filter(Boolean).pop() ?? fallback;
+  }
+  return fallback;
+}
+
+/** DeepSeek、GLM 这类常常套在 Claude Code 里用，要看实际模型名才知道是谁在干活。 */
+export function modelOwner(events: Record<string, unknown>[]): 'claude' | 'deepseek' | 'other' {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const message = events[i].message as { model?: unknown } | undefined;
+    const model = typeof message?.model === 'string' ? message.model.toLowerCase() : '';
+    if (!model || model === '<synthetic>') continue;
+    if (model.includes('deepseek')) return 'deepseek';
+    return model.includes('claude') ? 'claude' : 'other';
+  }
+  return 'claude';
+}
+
+function recentClaudeFiles(root: string, max: number): { filePath: string; mtimeMs: number }[] {
+  const files: { filePath: string; mtimeMs: number }[] = [];
+  const walk = (dir: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < 3) walk(full, depth + 1);
+      } else if (e.name.endsWith('.jsonl')) {
+        try {
+          files.push({ filePath: full, mtimeMs: fs.statSync(full).mtimeMs });
+        } catch {
+          // 刚被移走
+        }
+      }
+    }
+  };
+  walk(root, 0);
+  return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, max);
 }
 
 export function scanAllAgents(opts: {
@@ -242,51 +308,37 @@ export function scanAllAgents(opts: {
 }): Record<AgentId, AgentSnapshot> {
   const nowMs = opts.nowMs ?? Date.now();
 
-  const claudeFile = findLatestFile(opts.claudeDir, '.jsonl', 3);
-  const claude: AgentSnapshot = claudeFile
-    ? classifyFromEvents(
-        'claude',
-        'Claude',
-        path.basename(path.dirname(claudeFile.filePath)),
-        parseStructuredEvents(readTailLines(claudeFile.filePath)),
-        claudeFile.mtimeMs,
-        nowMs,
-        claudeFile.count
-      )
-    : {
-        id: 'claude',
-        name: 'Claude',
-        status: 'unknown',
-        summary: '未发现近期会话日志',
-        project: '-',
-        updatedAt: null,
-        confidence: 'low',
-        evidence: '日志目录无 .jsonl 文件',
-      };
+  const claudeLike = { claude: null as AgentSnapshot | null, deepseek: null as AgentSnapshot | null };
+  const claudeFiles = recentClaudeFiles(opts.claudeDir, 12);
+  for (const file of claudeFiles) {
+    const events = parseStructuredEvents(readTailLines(file.filePath));
+    const id = modelOwner(events);
+    if (id === 'other' || claudeLike[id]) continue;
+    const name = id === 'claude' ? 'Claude' : 'DeepSeek';
+    claudeLike[id] = classifyFromEvents(id, name, projectOf(events, path.basename(path.dirname(file.filePath))), events, file.mtimeMs, nowMs, claudeFiles.length);
+    if (claudeLike.claude && claudeLike.deepseek) break;
+  }
 
   const codexFile = findLatestFile(opts.codexDir, '.jsonl', 5);
+  const codexEvents = codexFile ? parseStructuredEvents(readTailLines(codexFile.filePath)) : [];
   const gpt: AgentSnapshot = codexFile
     ? classifyFromEvents(
         'gpt',
         'GPT (Codex)',
-        path.basename(codexFile.filePath, '.jsonl'),
-        parseStructuredEvents(readTailLines(codexFile.filePath)),
+        projectOf(codexEvents, 'Codex'),
+        codexEvents,
         codexFile.mtimeMs,
         nowMs,
         codexFile.count
       )
-    : {
-        id: 'gpt',
-        name: 'GPT (Codex)',
-        status: 'unknown',
-        summary: '未发现近期 Codex 会话',
-        project: '-',
-        updatedAt: null,
-        confidence: 'low',
-        evidence: '日志目录无 .jsonl 文件',
-      };
+    : emptySnapshot('gpt', 'GPT (Codex)');
 
   const gemini = antigravitySnapshot(scanConversations(opts.geminiDir, nowMs), nowMs);
 
-  return { gemini, claude, gpt };
+  return {
+    gemini,
+    claude: claudeLike.claude ?? emptySnapshot('claude', 'Claude'),
+    gpt,
+    deepseek: claudeLike.deepseek ?? emptySnapshot('deepseek', 'DeepSeek'),
+  };
 }
