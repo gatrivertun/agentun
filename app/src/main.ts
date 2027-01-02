@@ -957,7 +957,7 @@ async function bootstrap(): Promise<void> {
           if (notifyPrefs.onQuotaRecovery) {
             showToast(t(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`, `⚡ ${pName} has quota again ✨`));
             sendSystemNotification(t(`⚡ ${pName} 额度已恢复`, `⚡ ${pName} has quota again`), t('可以继续干活啦 ✨', 'Ready to work ✨'));
-            enqueueDialogue(id, addressed(t('老大！我的额度恢复啦，随时可以开工 ✨', 'Boss! My quota is back, ready when you are ✨')), 'high');
+            enqueueDialogue(id, addressed(t('老大！我的额度恢复啦，随时可以开工 ✨', 'Boss! My quota is back, ready when you are ✨'), id), 'high');
             try {
               navigator.vibrate?.(45);
             } catch {
@@ -996,7 +996,7 @@ async function bootstrap(): Promise<void> {
       if (kind === 'quota_reset') {
         if (!notifyPrefs.onQuotaRecovery) return;
         if (agentId && team.members.includes(agentId)) {
-          enqueueDialogue(agentId, addressed(t('老大快看，我的额度提前重置了！白捡的，快来派活 🎁', 'Boss, look! My quota was reset early. Free work time 🎁')), 'high');
+          enqueueDialogue(agentId, addressed(t('老大快看，我的额度提前重置了！白捡的，快来派活 🎁', 'Boss, look! My quota was reset early. Free work time 🎁'), agentId), 'high');
           return; // 她自己说就够了，不再叠一条提示
         }
       }

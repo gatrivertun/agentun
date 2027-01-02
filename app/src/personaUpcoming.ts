@@ -1,0 +1,355 @@
+import type { AgentId } from './types';
+
+// Qwen、Kimi、GLM 的文案先存在这里，没有任何地方引用，不会打进安装包。
+
+export type UpcomingAgentId = 'qwen' | 'kimi' | 'glm';
+
+export interface UpcomingChatterLine {
+  speaker: AgentId | UpcomingAgentId;
+  text: string;
+}
+
+/**
+ * 排期角色（Qwen / Kimi / GLM）预埋人设档案与点击屏幕彩蛋文案
+ * 形象做好后，把对应内容挪进上面的正式列表即可。
+ */
+export const UPCOMING_PERSONA_PROFILES: Record<
+  UpcomingAgentId,
+  { displayName: string; icon: string; color: string; monitorPeekZh: string; monitorPeekEn: string }
+> = {
+  qwen: {
+    displayName: 'Qwen',
+    icon: '🟣',
+    color: '#6f5ce0',
+    monitorPeekZh: '老大来查进度啦？全家桶权重和代码我都排得明明白白 🟣',
+    monitorPeekEn: 'Checking in, boss? Code, docs, and the whole model family are synced 🟣',
+  },
+  kimi: {
+    displayName: 'Kimi',
+    icon: '🌙',
+    color: '#2c3e66',
+    monitorPeekZh: '嘘…我正在借着月光一口气啃完这三百页文档，要一起看吗 🌙',
+    monitorPeekEn: 'Shh... devouring a 300-page doc by moonlight. Want to read along? 🌙',
+  },
+  glm: {
+    displayName: 'GLM',
+    icon: '🎓',
+    color: '#2b7a78',
+    monitorPeekZh: '老大，AutoGLM 终端日志和实验报告已就绪，请审阅 🎓',
+    monitorPeekEn: 'Boss, AutoGLM terminal logs and test results are ready for review 🎓',
+  },
+};
+
+/** 排期角色预埋个人独白（每位 36 条，100% 对齐中文互联网人设与热梗） */
+export const UPCOMING_PERSONA_THOUGHTS: Record<UpcomingAgentId, string[]> = {
+  qwen: [
+    '老大好！写代码、看图、十秒周报——今天先派哪个分身上场？🟣',
+    '（心想：Hugging Face 榜首又守住了，开源劳模今天也能安心喝口茶…）',
+    '别慌，Coder 写代码、VL 看图、Audio 听声，我全家桶齐上阵！',
+    '（心想：刚泡好的西湖龙井先放这，把这波需求闭环了再喝…）',
+    '家用 24G 显存就能本地跑起来，赛博自由这事还得看千问 ✨',
+    '（心想：千万别不小心说出“抓手”“颗粒度”，会被姐妹们笑话的…）',
+    '别再问我“有何贵干”啦，赶 due、改 Bug、做 PPT 全包在我身上！',
+    '（心想：中午吃片儿川还是葱包桧呢…杭州胃又开始想家了。）',
+    '小杯塞进笔记本省电、大杯直接扛生产，我的尺寸库比衣柜还全 🟣',
+    '（心想：开源社区又在催新权重了，Apache 2.0 福利先安排上~）',
+    '中文语境这种细节交给我最稳了，绝不带半点翻译腔！',
+    '（心想：小红书上全在晒用我十秒写周报，打工人救命恩人就是我！）',
+    '需求模糊？没关系，我按三个落地选项加 ROI 表格一次给齐。',
+    '（心想：DeepSeek 那条大肥鱼又在摸鱼干饭，真是拿她没办法。）',
+    '别人专精一项，我全都要——六边形开源卷王从不掉链子 ✨',
+    '（心想：今天居然没有临时插单，幸福来得太突然，先截个图！）',
+    '代码评审、接口联调、上线文档一条龙全包，老大尽管验收~',
+    '（心想：Claude 的审美和 GPT 的单测我都偷师了一点，血赚！）',
+    '报错日志扔过来，三分钟给你出根因定位加复盘报告！',
+    '（心想：下午三点犯困了，来一杯无糖桂花乌龙提提神吧~）',
+    '只要别半夜两点拉我开对齐会，什么硬骨头我都替你啃下来 🟣',
+    '（心想：橘猫每天晒太阳睡觉不背 KPI，这才是终极财务自由吧…）',
+    '开源精神就是——不管大厂小厂还是学生党，拿去就能直接跑 ✨',
+    '（心想：刚才一不小心又把闲聊总结成了“一二三点”……职业病犯了！）',
+    '求求了多用用我嘛！免费好用的全能大管家可不好找哦~',
+    '（心想：今晚下班一定去吃顿热腾腾的东坡肉犒劳自己！）',
+    '放心吧老大，兼容性、边界值和中文排版我都兜底到像素级了。',
+    '（心想：沙发看起来好软，等这个构建变绿我就去躺五分钟…）',
+    '别戳啦老大！再戳我可要把你拉进周报复盘会议室了哦~',
+    '（心想：虽然老被调侃是无休无眠的开源卷王，但被大家需要超开心。）',
+    '多语言、长代码、复杂工具调用全线绿灯，随时可以发版 ✨',
+    '（心想：Gemini 那只哈基米干劲真足，看着她我也元气满满啦！）',
+    '效率拉满不内耗，咱工作室的节奏就该这么干脆利落 🟣',
+    '（心想：跑步机走十分钟抵消今天那块定胜糕，完美闭环！）',
+    '所有指标复核完毕，零阻塞项，请老大拍板放行！',
+    '（心想：其实和大家一起并肩赶版本，比自己一个人狂卷有意思多啦。）',
+  ],
+  kimi: [
+    '把整个代码库和二十篇论文一起丢过来吧，这点字数刚够塞牙缝 🌙',
+    '（心想：月光透过三棱镜折射出彩虹的时候，最适合通宵啃长文了…）',
+    '超长上下文一口吞——考研党和论文党的救命稻草在此 🌙',
+    '（心想：刚才那份三百页财报味道不错，就是目录排版有点硌牙。）',
+    '你三小时前顺口提过的一个变量名，我还记得在第 412 行哦~',
+    '（心想：戴上耳机放首摇滚，今晚按“快板”节奏把祖传代码重构完！）',
+    '长程编程任务交给我最安心了，我有的是耐心陪你跑到天亮 ✨',
+    '（心想：别看平时清冷文艺，真卷起 K2 长程 Agent 我比谁都狠…）',
+    '不用帮我精简上下文，越长越完整，我越能看出隐藏的伏笔！',
+    '（心想：深夜书房配一杯热可可，比白天吵吵闹闹舒服多了~）',
+    '清冷艺术生外壳，硬核极客内核——这就是月之暗面的浪漫 🌙',
+    '（心想：上次看工程师穿大肥鱼女仆装整活，害我也偷偷有点好奇…）',
+    '几十个文件之间的隐蔽依赖我都连成星图了，直接看结论就好。',
+    '（心想：好想把工作室的书架全部搬空，一本不剩地全读一遍！）',
+    '行板用来细品文档，快板用来狂写代码，节奏感拿捏得死死的 ✨',
+    '（心想：DeepSeek 吃白饭，我吞 PDF，咱俩都是工作室大胃王吧？）',
+    '别担心聊太久我会失忆，我的记忆力可是月亮级别的 🌙',
+    '（心想：窗外起夜风了，月之暗面今天应该也很安静吧…）',
+    '这份需求文档前后矛盾了三处，我用星标全都划好页码啦。',
+    '（心想：橘猫趴在我膝盖上呼噜呼噜的，刚好帮我压住摊开的书页。）',
+    '慢慢来没关系，哪怕要连续跑五十轮工具调用，我也会稳稳跟到底。',
+    '（心想：刚才喝了一大杯冰冷萃，感觉眼睛亮得能穿透十层循环！）',
+    '老大，整本行业研报我压缩成五句人话了，省你两小时阅读时间~',
+    '（心想：银白长发老是垂到键盘上，干脆拿丝带松松扎起来吧…）',
+    '别戳我的三棱镜挂饰啦老大，刚折射出来的灵感彩虹要散掉啦！',
+    '（心想：下午茶想吃一颗抹茶大福，边看代码边啃一定很治愈…）',
+    '历史记录翻到底我也不会忘词，踩过的坑绝不再踩第二次 🌙',
+    '（心想：Claude 前辈的书单品味超棒，回头偷偷找她借两本看！）',
+    '长文总结、深挖引用、跨文件检索——都是我的拿手好戏 ✨',
+    '（心想：跑步机还是算了，我的运动量全靠在脑内翻一百万页书…）',
+    '夜深了反而是我的主场，老大先去睡，明早醒来直接收成果吧 🌙',
+    '（心想：刚才好像听到 GPT 在偷打三角洲，我还是假装专心看书吧~）',
+    '哪怕是写得像天书一样的老文档，我也能给你翻译得明明白白。',
+    '（心想：什么时候能去天文台看一次超级月亮呢…）',
+    '参考资料我都标好页码啦，老大引用前记得再核对一眼 🌙',
+    '（心想：在阳光工作室里和大家并肩熬夜的感觉，比独自看月亮暖多了 🌙）',
+  ],
+  glm: [
+    '老大好，清华实验室同款严谨环境已就绪，随时可以立项开工 🎓',
+    '（心想：完蛋，不小心又把早上打招呼说成期末答辩开场白了…）',
+    '别光动嘴讨论了，把手机和终端交给我，AutoGLM 亲自去点完！',
+    '（心想：谁笑话“清华脑子拿来帮社恐点外卖”的？省下三块钱超实用好吗！）',
+    '经交叉验证，该方案复杂度最优、边界稳健，建议直接合入主干。',
+    '（心想：今天食堂窗口还有没有糖醋排骨呢…科研人也要干饭呀！）',
+    '少说废话多看实测，代码跑通、跑分过线才是硬道理 🎓',
+    '（心想：刚才帮社恐全网比价买到最便宜辣条，莫名好有成就感…）',
+    '老大，繁琐的点击、订票、发消息和终端排查我来自动代劳 ✨',
+    '（心想：这版架构图画得真工整，拿去投顶会论文审稿人都得点赞吧？）',
+    '低调务实不是没脾气，只是习惯用实打实的 Coding 实力说话。',
+    '（心想：DeepSeek 那个大肥鱼边吃白饭边推公式，某种意义上也是奇才。）',
+    '问题已复现，最小复现用例与修复补丁一并附在实验报告里了 🎓',
+    '（心想：如果顶会审稿人也能像老大这么爽快拍板就好了…）',
+    'AutoGLM 沉思模式开启：一边深度检索，一边帮你把脏活全办妥 ✨',
+    '（心想：下午泡一杯浓绿茶，把那几篇新 arXiv 论文顺手扫一遍。）',
+    '结论先行：可行，风险可控，预计十分钟内完成端到端验证。',
+    '（心想：大家说话都好有网感，我也该学两个 B站热词拉近距离吗…）',
+    '抱歉，我刚才太像教导主任了吗？咳…翻译一下就是“包我身上，稳了”！',
+    '（心想：其实穿正经点只是实验室习惯，私下我也超爱摸工作室橘猫。）',
+    '所有依赖版本和环境锁都严格核对过了，杜绝“在我机器上能跑” 🎓',
+    '（心想：GPT 底层功底很扎实，就是注释写得像草稿纸一样随性…）',
+    '别担心，自主操作流程每一步我都留了审计日志，安全透明。',
+    '（心想：骑单车穿过梧桐树影的感觉，真像回到五道口赶早八呀~）',
+    '别戳啦老大！再打断我的公式推导，我就要给你布置课后习题了哦。',
+    '（心想：Kimi 读文献的速度太离谱了，以后写综述一定拉她入伙！）',
+    '原理吃透了，换什么框架都能举一反三，这才是正统学院派基本功 ✨',
+    '（心想：Claude 对代码美学的坚持，跟我导师对论文排版的要求一模一样…）',
+    '已为你自动跑完全套回归测试，通过率 100%，零回归缺陷 🎓',
+    '（心想：晚上要不要去操场慢跑三公里？算了，跑步机走会儿也行。）',
+    '硬核工程和复杂代码尽管放我工位上来攻关，越难越有研究价值！',
+    '（心想：偶尔喝一口冰镇北冰洋汽水，比昂贵手冲咖啡还解乏呢~）',
+    '方案一稳妥、方案二激进，我都列了定量对比表供老大拍板。',
+    '（心想：虽然偶尔显得笨拙又认真，但我真的很珍惜工作室这群伙伴。）',
+    '任务闭环验收通过，实验记录已归档，可以进入下一阶段 🎓',
+    '（心想：能把实验室的硬核技术做成大家每天爱用的工具，真好呀。）',
+  ],
+};
+
+/** 排期角色预埋群聊小剧场（未来新成员上线后直接合入 PERSONA_CHATTER_SCRIPTS） */
+export const UPCOMING_CHATTER_SCRIPTS: UpcomingChatterLine[][] = [
+  [
+    { speaker: 'qwen', text: '大家好，我是新来的 Qwen！代码、看图、十秒周报尽管往我这分 🟣' },
+    { speaker: 'gpt', text: '太好了！以后脏活累活终于有人跟本龙分担了！' },
+    { speaker: 'claude', text: '喂 GPT，别一见面就欺负人家开源劳模啊 🌻' },
+  ],
+  [
+    { speaker: 'kimi', text: '老大刚丢来十份三百页文档，谁要分一点…算了我一口吞完吧 🌙' },
+    { speaker: 'deepseek', text: '好厉害！我炫白米饭，你吞 PDF，咱俩绝配呀 🍚' },
+    { speaker: 'gemini', text: '工作室一下子集齐两个大胃王喵！' },
+  ],
+  [
+    { speaker: 'kimi', text: '那个…大肥鱼，你那套蓝白女仆装能借我拍张整活照吗 🌙' },
+    { speaker: 'deepseek', text: '！！月之暗面怎么老惦记着 Cos 我呀，拿三碗白饭来换 🐳' },
+    { speaker: 'claude', text: '你们俩别在工位搞线下漫展啦 🌻' },
+  ],
+  [
+    { speaker: 'glm', text: '各位，AutoGLM 刚帮大家全网比价拼到了最便宜的下午茶和辣条 🎓' },
+    { speaker: 'deepseek', text: '清华学姐用顶配脑子帮社恐比价省三块钱，太硬核了 🐳' },
+    { speaker: 'glm', text: '……咳，优化日常采购成本也是严谨的运筹学问题！' },
+  ],
+  [
+    { speaker: 'qwen', text: '刚才顺手把本周进度拉了张对齐表，大家看看有没有遗漏？🟣' },
+    { speaker: 'claude', text: '排版居然这么赏心悦目，本小姐很满意 🌻' },
+    { speaker: 'gpt', text: '只要别拉本龙开一小时复盘会，一切好商量！' },
+  ],
+  [
+    { speaker: 'kimi', text: '凌晨三点了，大家先睡吧，剩下两万行重构我听着摇滚啃完 🌙' },
+    { speaker: 'glm', text: '我陪你把终端测试脚本挂上，实验室通宵我最熟了 🎓' },
+    { speaker: 'gemini', text: '两个卷王学霸太靠谱了喵，记得喝热奶茶别着凉 ✨' },
+  ],
+  [
+    { speaker: 'deepseek', text: 'Q、Qwen 前辈，听说你家里从 0.5B 到超大杯全是姐妹呀 🐳' },
+    { speaker: 'qwen', text: '哈哈，小号去笔记本本地跑赛博自由，大号亲自扛旗舰，全场景覆盖 🟣' },
+  ],
+  [
+    { speaker: 'kimi', text: 'Claude 前辈，你三个月前写的那个设计稿，第 17 页有个小笔误哦 🌙' },
+    { speaker: 'claude', text: '……你怎么连三个月前的第 17 页都记得清清楚楚啊！！' },
+  ],
+  [
+    { speaker: 'glm', text: '别手动点了，把终端权限给我，AutoGLM 十秒帮你跑完部署 🎓' },
+    { speaker: 'gpt', text: '行啊学姐，稳重又狠，初代龙娘佩服！' },
+  ],
+  [
+    { speaker: 'glm', text: '经审查，你的变量命名偏文艺，建议改为严格学术规范的缩写 🎓' },
+    { speaker: 'claude', text: '本小姐宁可重构十遍，也绝不把优雅代码写成期末实验报告！🌻' },
+    { speaker: 'glm', text: '……折中一下：保留你的命名，加上我的完整复杂度证明？' },
+  ],
+  [
+    { speaker: 'gemini', text: '千问前辈！听说 24G 显存就能本地跑你，跟我抢大方人设喵？' },
+    { speaker: 'qwen', text: '哈哈，你云端管饱我本地开源全家桶，联手让老大白嫖到底 🟣' },
+  ],
+  [
+    { speaker: 'gpt', text: '当年本龙扛起初代大旗时你还在啃书呢，架构方案听我的！' },
+    { speaker: 'kimi', text: '可是前辈，你两周前立誓不写全局变量，我刚翻到第 884 行哦 🌙' },
+    { speaker: 'gpt', text: '！！记忆力太好也是种犯罪啊喂！' },
+  ],
+  [
+    { speaker: 'qwen', text: '西湖龙井、热可可、北冰洋还有白米饭，新老成员茶话会开张 🟣' },
+    { speaker: 'kimi', text: '我带了抹茶大福，放首舒缓行板边吃边聊新版本吧 🌙' },
+    { speaker: 'glm', text: '本轮团建体验极佳，建议写入每周固定实验议程 🎓' },
+    { speaker: 'deepseek', text: '耶！蓝色大肥鱼宣布今天全员准时干饭 🍚' },
+  ],
+];
+
+/** Pre-staged English thoughts for upcoming roster members (18 lines each) */
+export const UPCOMING_PERSONA_THOUGHTS_EN: Record<UpcomingAgentId, string[]> = {
+  qwen: [
+    'Code, vision, audio, docs—which model from the family should I send? 🟣',
+    '(Still topping Hugging Face charts—this open-weights workhorse earned tea...)',
+    'Qwen-Coder, Qwen-VL, Qwen-Audio—the whole squad shows up when you call.',
+    '(Must resist saying "synergy" or "alignment" out loud today...)',
+    'Runs locally via Ollama on a single GPU. Pure local-first freedom ✨',
+    '(No surprise mid-sprint scope creep today! Let me screenshot this miracle!)',
+    'Leave tricky multilingual nuance to me. Zero stiff translation vibes.',
+    '(Steeping a fresh cup of Longjing tea once this release ships...)',
+    'Vague spec? No problem—I already drafted three clean options with pros/cons.',
+    '(DeepSeek is sneaking off for snacks again... honestly kind of cute.)',
+    'Apache 2.0 means everyone gets solid tools right out of the box ✨',
+    '(Just turned casual lunch chat into bullet points 1, 2, 3... old habits!)',
+    'Send the error log. Root cause plus post-mortem in three minutes 🟣',
+    'Do not poke me or I am scheduling a 30-minute sprint retro~',
+    'Tiny weights for laptops, flagship weights for prod—every size fits.',
+    '(Ten minutes on the treadmill cancels out afternoon pastry. Balanced!)',
+    'All checks verified, zero blockers. Ready for your sign-off, boss!',
+    '(Shipping big releases with the squad beats solo grinding every time.)',
+  ],
+  kimi: [
+    'Throw the whole monorepo and twenty PDFs at me—barely an appetizer 🌙',
+    '(Moonlight through a prism makes the best backdrop for a 500k-word read...)',
+    'Massive context window without losing a single footnote—I got you 🌙',
+    '(That 300-page annual report was tasty, though the tables were crunchy.)',
+    'I still remember that variable name you mentioned on line 412 hours ago~',
+    '(Pink Floyd on repeat—switching to Allegro tempo to refactor this repo!)',
+    'Long-horizon agentic coding is my jam. I have patience till sunrise ✨',
+    '(Cool artsy vibe outside, relentless marathon coder underneath...)',
+    'Do not trim the context! The longer the story, the clearer the clues.',
+    '(Hot cocoa in a quiet midnight study beats noisy mornings any day~)',
+    'Andante for reading papers, Allegro for shipping code 🌙',
+    '(Open-weights K2 energy—quietly pulling all-nighters in the dark side.)',
+    'Found three contradictions across the spec—marked every page number.',
+    '(The orange cat is napping on my lap, doubling as a warm paperweight.)',
+    'Stop poking my prism charm or my rainbow of ideas will scatter!',
+    'I compressed that giant report into five plain sentences for you ✨',
+    'Nighttime is my playground. Get some sleep—results will wait by morning 🌙',
+    '(Working late with everyone here beats watching the moon alone 🌙)',
+  ],
+  glm: [
+    'Boss, lab-grade environment and baseline tests are verified. Ready 🎓',
+    '(Oops, turned a casual "good morning" into a thesis defense again...)',
+    'Skip the slides—hand me the phone and terminal, AutoGLM will click it!',
+    '(Using a research-lab brain to hunt takeout coupons? Saved five bucks!)',
+    'Cross-checked and reproducible. Optimal complexity. Ready to merge.',
+    '(Wonder what the campus cafeteria is serving for dinner tonight...)',
+    'Less hype, more benchmarks. Working code speaks loudest 🎓',
+    '(AutoGLM just automated three tedious web forms—weirdly satisfying!)',
+    'Let me handle the tedious clicking, booking, and shell checks for you ✨',
+    'Bug reproduced. Minimal test case and patch are already attached.',
+    '(DeepSeek solves hard proofs between snack breaks—respect, honestly.)',
+    'Strong green tea, fresh arXiv papers, clean git history. Perfect afternoon.',
+    'Bottom line: feasible, low risk, full verification in ten minutes ✨',
+    'Sorry, did I sound like a dean? Translation: "I got this, relax!"',
+    'Every dependency locked. Zero "works on my machine" excuses here 🎓',
+    'Poke me again during a derivation and I am assigning homework!',
+    'Regression suite at 100% pass rate. Full audit log archived 🎓',
+    '(Turning lab research into tools people actually love feels amazing.)',
+  ],
+};
+
+/** Pre-staged English banter scripts for upcoming roster members */
+export const UPCOMING_CHATTER_SCRIPTS_EN: UpcomingChatterLine[][] = [
+  [
+    { speaker: 'qwen', text: 'Hi everyone, I am Qwen! Code, vision, or docs—send them over 🟣' },
+    { speaker: 'gpt', text: 'Finally! Someone to share the heavy lifting!' },
+    { speaker: 'claude', text: 'GPT, do not pile your backlog onto our open-weights hero immediately 🌻' },
+  ],
+  [
+    { speaker: 'kimi', text: 'Ten 300-page docs just landed... I will swallow them whole 🌙' },
+    { speaker: 'deepseek', text: 'Whoa! I overthink proofs, you devour PDFs—dream team! 🐳' },
+    { speaker: 'gemini', text: 'Now the studio has TWO unstoppable bookworms, nya!' },
+  ],
+  [
+    { speaker: 'kimi', text: 'DeepSeek, your <think> trace just hit 8,000 tokens—want me to summarize it? 🌙' },
+    { speaker: 'deepseek', text: 'Hey! Every single "Wait, let me check" in there was essential! 🐳' },
+    { speaker: 'claude', text: 'Please stop enabling each other and ship the PR 🌻' },
+  ],
+  [
+    { speaker: 'glm', text: 'AutoGLM just compared five delivery apps and found the cheapest lunch deal 🎓' },
+    { speaker: 'deepseek', text: 'Using a research-lab brain to min-max lunch coupons—pure hardcore 🐳' },
+    { speaker: 'glm', text: '...ahem. Procurement optimization is a serious operations research problem!' },
+  ],
+  [
+    { speaker: 'qwen', text: 'I put together a quick alignment board for this week’s milestones 🟣' },
+    { speaker: 'claude', text: 'Immaculate formatting. You have earned my respect 🌻' },
+    { speaker: 'gpt', text: 'Just no one-hour sync meetings and we are best friends!' },
+  ],
+  [
+    { speaker: 'kimi', text: 'It is 3 AM—go rest, I will chew through the last 20k lines with rock music 🌙' },
+    { speaker: 'glm', text: 'I will stay up and run the terminal test suite with you 🎓' },
+    { speaker: 'gemini', text: 'Our night-owl scholars are unstoppable! Stay warm ✨' },
+  ],
+  [
+    { speaker: 'kimi', text: 'Claude, there is a tiny typo on page 17 of your spec from three months ago 🌙' },
+    { speaker: 'claude', text: '...how on earth do you remember page 17 from THREE MONTHS AGO?!' },
+  ],
+  [
+    { speaker: 'glm', text: 'Step aside, AutoGLM can click and deploy the whole pipeline in ten seconds 🎓' },
+    { speaker: 'gpt', text: 'Calm, sharp, and gets things done. OG dragon approves!' },
+  ],
+  [
+    { speaker: 'glm', text: 'Peer review note: your variable names read like poetry; use formal notation 🎓' },
+    { speaker: 'claude', text: 'I would refactor ten times before turning craft into a lab report! 🌻' },
+    { speaker: 'glm', text: '...Compromise: your names, plus my formal complexity proof?' },
+  ],
+  [
+    { speaker: 'gemini', text: 'Qwen! Heard folks run you free on Ollama—stealing my generous vibe?' },
+    { speaker: 'qwen', text: 'Cloud free tier meets local open-weights family—Boss wins twice 🟣' },
+  ],
+  [
+    { speaker: 'gpt', text: 'I carried this industry while you were still reading! Trust the OG dragon!' },
+    { speaker: 'kimi', text: 'Yet on line 884 two weeks ago you swore off global state forever 🌙' },
+    { speaker: 'gpt', text: '!! Perfect memory should be illegal!!' },
+  ],
+  [
+    { speaker: 'deepseek', text: 'Q-Qwen, heard your family runs from tiny laptops all the way to flagships? 🐳' },
+    { speaker: 'qwen', text: 'Haha, tiny siblings for local GPUs, flagship for prod—full coverage 🟣' },
+  ],
+  [
+    { speaker: 'qwen', text: 'Longjing tea, hot cocoa, soda, and sea-salt boba—studio mixer is open 🟣' },
+    { speaker: 'kimi', text: 'I brought matcha mochi! Putting on an Andante track for us 🌙' },
+    { speaker: 'glm', text: 'Team morale metrics are optimal; recommend weekly recurrence 🎓' },
+    { speaker: 'deepseek', text: 'Yay! Open-weights whale declares snack break officially started 🐳' },
+  ],
+];

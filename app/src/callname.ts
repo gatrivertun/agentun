@@ -32,7 +32,8 @@ export const nameChoices = (): { label: string; value: string }[] => [
 ];
 
 /** 把台词里的称呼换成用户选的。用函数当替换值，名字里有 $ 也不会出错 */
-export function addressed(line: string, name = callName): string {
-  if (!name) return line;
+export function addressed(line: string, speaker?: string, name = callName): string {
+  // 没指定称呼时，女仆对谁都叫主人；公用台词里写的是老大
+  if (!name) return speaker === 'deepseek' && lang === 'zh' ? line.replace(/老大/g, '主人') : line;
   return lang === 'en' ? line.replace(/\bboss\b/gi, () => name) : line.replace(/老大|主人/g, () => name);
 }

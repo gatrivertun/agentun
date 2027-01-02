@@ -104,7 +104,7 @@ export function runSetup(root: HTMLElement, team: Team, opts: { step: 0 | 1; fir
       const id = state.members[0];
       const [x, y, w] = DESKS[id];
       const say = $('.setup-say');
-      say.textContent = addressed(id === 'deepseek' ? t('主人好，随时可以开工 🐳', 'Ready when you are, boss 🐳') : t('收到，老大！马上开工 ✨', 'On it, boss! ✨'), cleanName(state.name));
+      say.textContent = addressed(id === 'deepseek' ? t('主人好，随时可以开工 🐳', 'Ready when you are, boss 🐳') : t('收到，老大！马上开工 ✨', 'On it, boss! ✨'), id, cleanName(state.name));
       // 气泡放在她头顶，量的是缩放后的实际位置
       const desk = $(`[data-desk="${id}"]`).getBoundingClientRect();
       const box = el.getBoundingClientRect();
