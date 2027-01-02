@@ -16,7 +16,7 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 
 Write-Host '[2/5] Installing desktop-agent dependencies...' -ForegroundColor Cyan
 Push-Location $AgentDir
-if (-not (Test-Path 'node_modules')) { npm.cmd install }
+npm.cmd install --no-audit --no-fund
 Pop-Location
 
 $RelayWsUrl = ''
@@ -123,6 +123,8 @@ if ($MobileWsUrl -and $MobileToken) {
   Write-Host "中转地址: $MobileWsUrl" -ForegroundColor Yellow
   Write-Host "安全密钥: $MobileToken" -ForegroundColor Yellow
   Write-Host "一键配对码: $pairCode" -ForegroundColor Cyan
+  Write-Host '二维码会在浏览器里弹出，用手机上的 Agentun 扫码即可；以后可双击「手机配对.bat」再次显示。' -ForegroundColor Cyan
+  Start-Process -FilePath node -ArgumentList '--experimental-strip-types', '--no-warnings', 'src/pair.ts' -WorkingDirectory $AgentDir -WindowStyle Minimized
   Write-Host '==================================================' -ForegroundColor Green
   Write-Host ''
 }
