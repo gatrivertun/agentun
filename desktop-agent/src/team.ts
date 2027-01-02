@@ -6,6 +6,8 @@ import { setLang, type Lang } from './lang.ts';
 /** 手机上选的团队：谁在哪个软件里。共用的软件（如 WorkBuddy）靠它决定让哪个角色动起来。 */
 export interface Team {
   lang: Lang;
+  /** 用户希望被怎么称呼；空表示没指定 */
+  callName: string;
   members: AgentId[];
   tools: Partial<Record<AgentId, string>>;
 }
@@ -15,7 +17,9 @@ const TOOLS = ['antigravity', 'claude-code', 'codex', 'dsh', 'workbuddy', 'curso
 export function parseTeam(raw: unknown): Team {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const tools = o.tools && typeof o.tools === 'object' ? (o.tools as Record<string, unknown>) : {};
-  const team: Team = { lang: o.lang === 'en' ? 'en' : 'zh', members: [], tools: {} };
+  // 会写进给主控的说明里，所以只留一小段普通文字
+  const callName = typeof o.callName === 'string' ? Array.from(o.callName.replace(/[\p{C}"\\<>`]/gu, '').trim()).slice(0, 12).join('') : '';
+  const team: Team = { lang: o.lang === 'en' ? 'en' : 'zh', callName, members: [], tools: {} };
   const members = Array.isArray(o.members) ? o.members : AGENT_IDS;
   for (const id of AGENT_IDS) {
     if (members.includes(id)) team.members.push(id);

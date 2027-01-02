@@ -18,6 +18,8 @@ export interface QuotaWindow {
 export interface AgentQuota {
   windows: QuotaWindow[];
   capturedAt: string;
+  /** 官方提前清零的时间，24 小时内有效 */
+  earlyResetAt?: string;
 }
 
 export type QuotaMap = Partial<Record<AgentId, AgentQuota>>;
@@ -274,6 +276,7 @@ export function applyQuota(agents: Record<AgentId, AgentSnapshot>, quotas: Quota
 
 export interface QuotaAlert {
   agentId: AgentId;
+  kind: 'quota_high' | 'quota_back';
   title: string;
   body: string;
 }
@@ -294,10 +297,10 @@ export class QuotaWatcher {
         const high = w.usedPercent >= WARN_PERCENT;
         // 首次读到时只记录基线，避免每次重启守护进程都重复提醒
         if (prev && high && !blocked && prev.warnedFor !== windowId) {
-          alerts.push({ agentId: id, title: t(`🟠 ${names[id]} ${label(w.key)}额度已用 ${Math.round(w.usedPercent)}%`, `🟠 ${names[id]} used ${Math.round(w.usedPercent)}% of its ${label(w.key)} quota`), body: t('快用完了，重要的活先安排', 'Almost out. Do the important work first') });
+          alerts.push({ agentId: id, kind: 'quota_high', title: t(`🟠 ${names[id]} ${label(w.key)}额度已用 ${Math.round(w.usedPercent)}%`, `🟠 ${names[id]} used ${Math.round(w.usedPercent)}% of its ${label(w.key)} quota`), body: t('快用完了，重要的活先安排', 'Almost out. Do the important work first') });
         }
         if (prev?.wasBlocked && !blocked) {
-          alerts.push({ agentId: id, title: t(`⚡ ${names[id]} ${label(w.key)}额度已恢复`, `⚡ ${names[id]} ${label(w.key)} quota is back`), body: t('可以继续干活啦 ✨', 'Ready to work again ✨') });
+          alerts.push({ agentId: id, kind: 'quota_back', title: t(`⚡ ${names[id]} ${label(w.key)}额度已恢复`, `⚡ ${names[id]} ${label(w.key)} quota is back`), body: t('可以继续干活啦 ✨', 'Ready to work again ✨') });
         }
         this.seen.set(key, { warnedFor: high ? windowId : prev?.warnedFor ?? null, wasBlocked: blocked });
       }
@@ -337,7 +340,7 @@ export class QuotaPoller {
     if (this.running) return this.running;
     if (nowMs - this.lastRun < (manual ? MANUAL_MIN_GAP_MS : POLL_MS)) return Promise.resolve();
     this.lastRun = nowMs;
-    this.running = Promise.all([this.refreshCodex(nowMs), this.refreshClaude(), this.refreshGemini()])
+    this.running = Promise.all([this.refreshCodex(nowMs, manual), this.refreshClaude(), this.refreshGemini()])
       .then(() => undefined)
       .finally(() => {
         this.running = null;
@@ -345,10 +348,10 @@ export class QuotaPoller {
     return this.running;
   }
 
-  private async refreshCodex(nowMs: number): Promise<void> {
+  private async refreshCodex(nowMs: number, manual: boolean): Promise<void> {
     this.readLogs();
     const captured = Date.parse(this.quotas.gpt?.capturedAt ?? '') || 0;
-    if (nowMs - captured < POLL_MS) return;
+    if (nowMs - captured < (manual ? MANUAL_MIN_GAP_MS : POLL_MS)) return;
     this.accept('gpt', await queryCodexAppServer(this.opts.codexJs));
   }
 

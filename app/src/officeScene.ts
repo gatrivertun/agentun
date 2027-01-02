@@ -9,11 +9,13 @@ import {
   FederatedPointerEvent,
 } from 'pixi.js';
 import { AGENT_IDS, type AgentId } from './types';
+import { addressed } from './callname';
 import { lang, t } from './i18n';
-import { PERSONA_CHATTER_SCRIPTS, PERSONA_THOUGHTS } from './personaLines';
-import { PERSONA_CHATTER_SCRIPTS_EN, PERSONA_THOUGHTS_EN } from './personaLinesEn';
+import { PERSONA_CHATTER_SCRIPTS, PERSONA_DONE, PERSONA_THOUGHTS, SOUNDS_LIKE_REPORT } from './personaLines';
+import { PERSONA_CHATTER_SCRIPTS_EN, PERSONA_DONE_EN, PERSONA_THOUGHTS_EN, SOUNDS_LIKE_REPORT_EN } from './personaLinesEn';
 import { findPath, type Block, type Point } from './pathing';
 import { Puppet, puppetMarkers } from './puppet';
+import { wrapZh } from './wrap';
 
 /** 有真实状态数据的角色；其余的只在场景里活动 */
 
@@ -141,6 +143,11 @@ interface SisterRig {
   walkOffset: number;
   /** 正在走的路线；换了目的地就重新找路 */
   path?: { to: Point; points: Point[] };
+}
+
+/** 气泡停留多久：短句 3.6 秒，长句按阅读速度加长 */
+function readingTime(line: string): number {
+  return Math.min(6.5, Math.max(3.6, Array.from(line).length * (lang === 'en' ? 0.07 : 0.14)));
 }
 
 function loadHtmlImage(url: string): Promise<HTMLImageElement> {
@@ -1041,7 +1048,8 @@ export class OfficeScene {
     rig.state = 'coffee';
     rig.frameIdx = 0;
     rig.frameTimer = 0;
-    this.showBubbleFor(id, t('搞定啦老大！成果已提交，我去喝口热咖啡 ✨', 'All done, boss! Off for a hot coffee ✨'), 'high');
+    const done = (lang === 'en' ? PERSONA_DONE_EN : PERSONA_DONE)[id];
+    this.showBubbleFor(id, done[Math.floor(Math.random() * done.length)], 'high');
   }
 
   private async loadSister(id: AgentId): Promise<void> {
@@ -1222,7 +1230,7 @@ export class OfficeScene {
     monitorHit.cursor = 'pointer';
     monitorHit.on('pointerdown', (e: FederatedPointerEvent) => {
       e.stopPropagation();
-      this.showBubbleFor(id, t('呀，主人在看我的屏幕吗 👀', 'Oh, are you looking at my screen? 👀'), 'high');
+      this.showBubbleFor(id, t('呀！主人在偷看我的深度思考摸鱼记录吗 👀', 'Eek! Are you peeking inside my <think> tags?! 👀'), 'high');
       this.onPeekMonitor?.(id);
     });
     this.world.addChild(shadow, speakHalo, puppet.station, puppet.roamer, sprite, fadeSprite, monitorHit);
@@ -1540,11 +1548,13 @@ export class OfficeScene {
   private showBubbleFor(id: AgentId, customText?: string, _priority: 'high' | 'normal' = 'normal'): void {
     const rig = this.rigs.get(id);
     if (!rig) return;
-    const thoughts = (lang === 'en' ? PERSONA_THOUGHTS_EN : PERSONA_THOUGHTS)[id];
-    const line = customText ?? thoughts[Math.floor(Math.random() * thoughts.length)];
+    const reports = lang === 'en' ? SOUNDS_LIKE_REPORT_EN : SOUNDS_LIKE_REPORT;
+    const thoughts = (lang === 'en' ? PERSONA_THOUGHTS_EN : PERSONA_THOUGHTS)[id].filter((x) => this.demo || !reports.has(x));
+    const line = addressed(customText ?? thoughts[Math.floor(Math.random() * thoughts.length)], id);
 
     this.bubbleOwnerId = id;
-    this.bubbleText.text = line;
+    this.bubbleText.style.wordWrap = lang === 'en';
+    this.bubbleText.text = lang === 'en' ? line : wrapZh(line);
     const padX = 18;
     const padY = 10;
     const w = Math.max(140, this.bubbleText.width + padX * 2);
@@ -1562,7 +1572,7 @@ export class OfficeScene {
     this.positionBubbleAbove(rig, w);
     this.bubble.visible = true;
     this.bubble.alpha = 1;
-    this.bubbleTimer = 3.6;
+    this.bubbleTimer = readingTime(line);
   }
 
   private update(dt: number): void {
@@ -2097,7 +2107,7 @@ export class OfficeScene {
       if (this.scriptStepTimer <= 0) {
         const nextLine = this.activeScript.shift()!;
         this.showBubbleFor(nextLine.speaker, nextLine.text);
-        this.scriptStepTimer = 3.5;
+        this.scriptStepTimer = this.bubbleTimer - 0.1;
       }
     } else if (!this.radialMenu.visible && this.bubbleTimer <= 0) {
       this.chatterCooldown -= dt;

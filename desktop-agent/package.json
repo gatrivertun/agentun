@@ -1,13 +1,13 @@
 {
   "name": "tunsagent-desktop-agent",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node --experimental-strip-types src/index.ts",
     "pair": "node --experimental-strip-types src/pair.ts",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node --experimental-strip-types --test src/logScanner.test.ts src/antigravityLog.test.ts src/quota.test.ts src/hookEvents.test.ts src/captain.test.ts src/pair.test.ts"
+    "test": "node --experimental-strip-types --test src/logScanner.test.ts src/antigravityLog.test.ts src/quota.test.ts src/hookEvents.test.ts src/captain.test.ts src/pair.test.ts src/earlyReset.test.ts"
   },
   "dependencies": {
     "qrcode-generator": "^2.0.4",

@@ -222,6 +222,7 @@ test('claude code sessions belong to the model that really answers', () => {
 
 test('team: bad input falls back, and shared apps follow the chosen character', () => {
   assert.equal(parseTeam({ members: ['hacker'], lang: 'fr' }).members.length, 4);
+  assert.equal(parseTeam({ callName: ' 船\n长"<b>` 一二三四五六七八九十 ' }).callName, '船长b 一二三四五六七八');
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'team-')), 'd', 'team.json');
   const store = new TeamStore(file);
   store.update({ lang: 'zh', members: ['claude', 'deepseek'], tools: { claude: 'workbuddy', deepseek: 'rm -rf' } });

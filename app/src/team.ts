@@ -1,4 +1,5 @@
 import { AGENT_IDS, AGENT_PROFILES, type AgentId } from './types';
+import { callName } from './callname';
 import { lang, t } from './i18n';
 
 export type HostId = 'claude-code' | 'codex' | 'antigravity' | 'dsh' | 'workbuddy' | 'cursor' | 'vscode' | 'custom';
@@ -108,6 +109,7 @@ export function hostChoices(team: Team): HostId[] {
 
 export const teamMessage = (team: Team) => ({
   lang,
+  callName,
   members: team.members,
   tools: Object.fromEntries(team.members.map((id) => [id, toolOf(team, id)])),
 });
