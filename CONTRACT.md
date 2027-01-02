@@ -88,7 +88,7 @@ export interface MonitorState {
   "title": "手机远程指令"
 }
 ```
-3. **团队设置**：`{ "type": "set_team", "team": { "lang": "zh", "members": ["claude"], "tools": { "claude": "claude-code" } } }`
+3. **团队设置**：`{ "type": "set_team", "team": { "lang": "zh", "callName": "老大", "members": ["claude"], "tools": { "claude": "claude-code" } } }`
 4. **主控对话**（`host` 为 `claude-code` 或 `codex`）
    - `chat_list` `{ host }`：对话列表，以及可以开始新对话的项目
    - `chat_open` `{ host, conversationId }`：打开一段对话

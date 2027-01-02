@@ -130,6 +130,7 @@ function captainHelpers(): string {
   if (fs.existsSync(AGY_BIN)) lines.push(`- Antigravity (Gemini): ${q(AGY_BIN)} -p "<task>"`);
   return [
     'The user is talking to you from a phone app called Agentun. Keep replies short and in the language the user writes in.',
+    ...(teamStore.team.callName ? [`The user likes to be called "${teamStore.team.callName}".`] : []),
     'Every file change and command you run is sent to their phone for approval, so group work into few, clear commands.',
     ...(lines.length
       ? [

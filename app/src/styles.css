@@ -1134,6 +1134,69 @@ body,
   color: var(--soft);
 }
 
+/* 语言按钮两种文字都写出来：看不懂当前语言的人也能找到自己的 */
+.setup-lang {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  display: flex;
+  padding: 3px;
+  border-radius: 24px;
+  background: #fffaf2f2;
+  box-shadow: 0 4px 12px rgba(74, 48, 24, 0.16);
+}
+.setup .setup-lang button {
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 21px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.setup .setup-lang button[aria-pressed='true'] {
+  background: var(--green);
+  color: #fff;
+}
+.setup-say {
+  position: absolute;
+  width: max-content;
+  max-width: 250px;
+  padding: 9px 15px;
+  border-radius: 18px;
+  background: #fffcf6;
+  box-shadow: 0 4px 14px rgba(74, 48, 24, 0.2);
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  transform: translateX(-50%);
+}
+.setup-say[hidden],
+.setup-lang[hidden] {
+  display: none;
+}
+.setup-names {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.setup .setup-names button {
+  min-height: 52px;
+  border: 2px solid var(--sand);
+  border-radius: 18px;
+  background: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
+.setup .setup-names button[aria-pressed='true'] {
+  border-color: var(--leaf);
+  background: #edf6ef;
+}
+#setup-name {
+  min-height: 50px;
+  font-size: 16px;
+  user-select: text;
+}
+
 @media (max-width: 380px) {
   .setup-who img {
     width: 62px;

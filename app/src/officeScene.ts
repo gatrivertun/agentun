@@ -9,6 +9,7 @@ import {
   FederatedPointerEvent,
 } from 'pixi.js';
 import { AGENT_IDS, type AgentId } from './types';
+import { addressed } from './callname';
 import { lang, t } from './i18n';
 import { PERSONA_CHATTER_SCRIPTS, PERSONA_THOUGHTS } from './personaLines';
 import { PERSONA_CHATTER_SCRIPTS_EN, PERSONA_THOUGHTS_EN } from './personaLinesEn';
@@ -1541,7 +1542,7 @@ export class OfficeScene {
     const rig = this.rigs.get(id);
     if (!rig) return;
     const thoughts = (lang === 'en' ? PERSONA_THOUGHTS_EN : PERSONA_THOUGHTS)[id];
-    const line = customText ?? thoughts[Math.floor(Math.random() * thoughts.length)];
+    const line = addressed(customText ?? thoughts[Math.floor(Math.random() * thoughts.length)]);
 
     this.bubbleOwnerId = id;
     this.bubbleText.text = line;

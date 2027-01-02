@@ -5,6 +5,7 @@ import { Browser } from '@capacitor/browser';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { OfficeScene, type SisterAnimState } from './officeScene';
+import { addressed, callName, saveCallName, CALLNAME_MAX } from './callname';
 import { ChatPanel, isChatHost } from './chat';
 import { lang, saveLang, t, type Lang } from './i18n';
 import { balanceView, blockedUntil, quotaView } from './quota';
@@ -418,6 +419,9 @@ function openSettingsModal(): void {
       <label class="toggle-row"><span>${t('🔴 额度用完', '🔴 Out of quota')}</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
       <label class="toggle-row"><span>${t('⚡ 额度恢复', '⚡ Quota is back')}</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
 
+      <div class="set-head">${t('她们怎么称呼你', 'What they call you')}</div>
+      <input id="set-callname" class="set-url" type="text" maxlength="${CALLNAME_MAX}" aria-label="${t('她们怎么称呼你', 'What they call you')}" placeholder="${t('不填就随她们叫', 'Leave empty and they decide')}" value="${esc(callName)}" />
+
       <div class="set-head">${t('语言', 'Language')}</div>
       <div class="set-lang">
         ${(['zh', 'en'] as Lang[]).map((l) => `<button class="act-chip${l === lang ? ' active' : ''}" data-lang="${l}" aria-pressed="${l === lang}">${l === 'zh' ? '中文' : 'English'}</button>`).join('')}
@@ -501,6 +505,11 @@ function openSettingsModal(): void {
   });
   // 每次输入都保存：连接状态变化会重画这一页，没保存的字会丢
   urlInput.addEventListener('input', () => updateTeam({ customUrl: urlInput.value }));
+  const nameInput = document.getElementById('set-callname') as HTMLInputElement;
+  nameInput.addEventListener('input', () => {
+    saveCallName(nameInput.value);
+    syncTeam();
+  });
   bindTools();
   body.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -768,7 +777,7 @@ function render(): void {
       <div class="megaphone-banner" id="megaphone-banner">
         <div class="mega-ico">📢</div>
         <div class="mega-content">
-          <div class="mega-label">${t('老大语音广播', 'Studio intercom')}</div>
+          <div class="mega-label">${esc(addressed(t('老大语音广播', 'Studio intercom')))}</div>
           <div class="mega-text" id="mega-text"></div>
         </div>
       </div>
@@ -868,6 +877,14 @@ function openConnect(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  // 第一次打开先设置。放在画主界面之前：在这里切换语言，后面的文字才都是对的
+  if (loaded.firstRun) {
+    appEl.innerHTML = '<div class="game-viewport"></div>';
+    const picked = await runSetup(appEl.querySelector<HTMLElement>('.game-viewport')!, team, { step: 0, firstRun: true });
+    // “先逛逛”不算选过，下次打开还会再问
+    if (picked?.skipped) team = { ...team, members: picked.members };
+    else if (picked) updateTeam({ members: picked.members, host: picked.host });
+  }
   document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
   render();
   chat = new ChatPanel(document.getElementById('chat-panel')!, {
@@ -895,23 +912,13 @@ async function bootstrap(): Promise<void> {
       onDialogue: (id, text, priority) => enqueueDialogue(id, text, priority),
     });
     if (bar) bar.style.width = '55%';
-    // 第一次打开先选团队；场景只加载选中的角色
-    if (loaded.firstRun) {
-      splash?.classList.add('done');
-      const picked = await runSetup(appEl.querySelector<HTMLElement>('.game-viewport')!, team, { step: 0, firstRun: true });
-      splash?.classList.remove('done');
-      // “先逛逛”不算选过，下次打开还会再问
-      if (picked?.skipped) team = { ...team, members: picked.members };
-      else if (picked) updateTeam({ members: picked.members, host: picked.host });
-      refreshHud();
-    }
     await scene.init(team.members);
     if (bar) bar.style.width = '92%';
     if (sub) sub.textContent = t('正在唤醒伙伴和橘猫…', 'Waking everyone up, the cat too…');
     // Wait 2 animation frames so PixiJS finishes first GPU paint before fading splash out!
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (bar) bar.style.width = '100%';
-    if (sub) sub.textContent = t('欢迎回来，老大 ✨', 'Welcome back, boss ✨');
+    if (sub) sub.textContent = addressed(t('欢迎回来，老大 ✨', 'Welcome back, boss ✨'));
   } catch (err) {
     if (sub) sub.textContent = t('部分画面没加载出来，先进去看看…', 'Some art did not load, going in anyway…');
     showToast(t('⚠️ 部分画面没加载出来', '⚠️ Some art did not load'));
@@ -949,7 +956,7 @@ async function bootstrap(): Promise<void> {
           if (notifyPrefs.onQuotaRecovery) {
             showToast(t(`⚡ ${pName} 额度已恢复，可以继续干活啦 ✨`, `⚡ ${pName} has quota again ✨`));
             sendSystemNotification(t(`⚡ ${pName} 额度已恢复`, `⚡ ${pName} has quota again`), t('可以继续干活啦 ✨', 'Ready to work ✨'));
-            enqueueDialogue(id, t('老大！我的额度恢复啦，随时可以开工 ✨', 'Boss! My quota is back, ready when you are ✨'), 'high');
+            enqueueDialogue(id, addressed(t('老大！我的额度恢复啦，随时可以开工 ✨', 'Boss! My quota is back, ready when you are ✨')), 'high');
             try {
               navigator.vibrate?.(45);
             } catch {
