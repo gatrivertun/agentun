@@ -36,6 +36,7 @@ export interface QuotaWindow {
 export interface AgentQuota {
   windows: QuotaWindow[];
   capturedAt: string;
+  earlyResetAt?: string;
 }
 
 /** 按量付费的模型没有额度窗口，只有余额 */

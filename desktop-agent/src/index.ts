@@ -22,6 +22,7 @@ import { TurnWatcher, scanConversations } from './antigravityLog.ts';
 import { AGY_BIN, CLAUDE_BIN, CLAUDE_PROJECTS_DIR, CODEX_JS, CODEX_SESSIONS_DIR, DSH_HOME, GEMINI_AGY_DIR } from './paths.ts';
 import { BalancePoller } from './balance.ts';
 import { CAPTAIN_HOSTS, CaptainHub, type CaptainHost, type ChatView } from './captain.ts';
+import { EarlyResetWatcher, earlyResetAlert } from './earlyReset.ts';
 import { DshTurnWatcher, dshSnapshot, scanDsh } from './dshLog.ts';
 import { t } from './lang.ts';
 import { TeamStore } from './team.ts';
@@ -84,6 +85,10 @@ async function buildState(lastPatrolAt: string | null) {
 
   hookStore.overlay(agents);
   applyQuota(agents, quotaPoller.quotas);
+  for (const id of AGENT_IDS) {
+    const at = earlyReset.recent(id);
+    if (at && agents[id].quota) agents[id].quota!.earlyResetAt = at;
+  }
   if (balancePoller.balance) {
     agents.deepseek.balance = balancePoller.balance;
     if (!balancePoller.balance.enough && agents.deepseek.status !== 'working') {
@@ -113,7 +118,9 @@ const quotaPoller = new QuotaPoller({
 });
 const quotaWatcher = new QuotaWatcher();
 const AGENT_NAMES: Record<AgentId, string> = { gemini: 'Gemini', claude: 'Claude', gpt: 'GPT (Codex)', deepseek: 'DeepSeek' };
-const teamStore = new TeamStore(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.data', 'team.json'));
+const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.data');
+const teamStore = new TeamStore(path.join(DATA_DIR, 'team.json'));
+const earlyReset = new EarlyResetWatcher(path.join(DATA_DIR, 'quota-seen.json'));
 setRoleResolver((workbenchId, fallback) => teamStore.ownerOf(workbenchId, fallback));
 const balancePoller = new BalancePoller(process.env.DEEPSEEK_API_KEY ?? '', process.env.DEEPSEEK_BALANCE_URL || undefined);
 const dshWatcher = new DshTurnWatcher();
@@ -319,7 +326,12 @@ function connect(): void {
       quotaPoller.readLogs();
       void quotaPoller.refresh();
       void balancePoller.refresh();
+      for (const reset of earlyReset.check(quotaPoller.quotas)) {
+        ws.send(JSON.stringify({ type: 'agent_event', ...earlyResetAlert(reset, AGENT_NAMES[reset.agentId]) }));
+      }
+      if (earlyReset.pending) void quotaPoller.refresh(true); // 尽快再读一次来确认
       for (const alert of quotaWatcher.check(quotaPoller.quotas, AGENT_NAMES)) {
+        if (alert.kind === 'quota_back' && earlyReset.covers(alert.agentId)) continue;
         ws.send(JSON.stringify({ type: 'agent_event', ...alert }));
       }
       const next = await buildState(new Date().toISOString());

@@ -47,6 +47,7 @@ export interface AgentQuota {
     windowMinutes: number;    // 300 或 10080
   }[];
   capturedAt: string;         // 数据采集时间
+  earlyResetAt?: string;      // 官方提前清零的时间，只保留 24 小时
 }
 ```
 

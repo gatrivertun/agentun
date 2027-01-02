@@ -8,7 +8,7 @@ import { OfficeScene, type SisterAnimState } from './officeScene';
 import { addressed, callName, saveCallName, CALLNAME_MAX } from './callname';
 import { ChatPanel, isChatHost } from './chat';
 import { lang, saveLang, t, type Lang } from './i18n';
-import { balanceView, blockedUntil, quotaView } from './quota';
+import { balanceView, blockedUntil, quotaView, resetLabel } from './quota';
 import { RelayClient } from './relayClient';
 import { scanCode } from './scan';
 import { runSetup } from './setup';
@@ -326,6 +326,7 @@ function renderQuotaCards(): string {
       return `
         <div class="quota-card ${view.level}">
           <div class="quota-head">${title}<small>${view.updated}</small></div>
+          ${snap.quota.earlyResetAt ? `<div class="quota-gift">${t(`🎁 ${resetLabel(snap.quota.earlyResetAt)} 官方提前重置过`, `🎁 Reset early at ${resetLabel(snap.quota.earlyResetAt)}`)}</div>` : ''}
           <div class="quota-verdict">${view.verdict}</div>
           ${rows}
         </div>`;
@@ -417,7 +418,7 @@ function openSettingsModal(): void {
       <label class="toggle-row"><span>${t('✅ 干完活', '✅ Finished work')}</span><input id="tog-done" type="checkbox" ${notifyPrefs.onDone ? 'checked' : ''} /></label>
       <label class="toggle-row"><span>${t('✋ 等你批准', '✋ Needs approval')}</span><input id="tog-app" type="checkbox" ${notifyPrefs.onApproval ? 'checked' : ''} /></label>
       <label class="toggle-row"><span>${t('🔴 额度用完', '🔴 Out of quota')}</span><input id="tog-quota" type="checkbox" ${notifyPrefs.onQuota ? 'checked' : ''} /></label>
-      <label class="toggle-row"><span>${t('⚡ 额度恢复', '⚡ Quota is back')}</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
+      <label class="toggle-row"><span>${t('⚡ 额度恢复或提前重置', '⚡ Quota back or reset early')}</span><input id="tog-quota-rec" type="checkbox" ${notifyPrefs.onQuotaRecovery ? 'checked' : ''} /></label>
 
       <div class="set-head">${t('她们怎么称呼你', 'What they call you')}</div>
       <input id="set-callname" class="set-url" type="text" maxlength="${CALLNAME_MAX}" aria-label="${t('她们怎么称呼你', 'What they call you')}" placeholder="${t('不填就随她们叫', 'Leave empty and they decide')}" value="${esc(callName)}" />
@@ -991,7 +992,14 @@ async function bootstrap(): Promise<void> {
         scene.broadcastBossCommand(newlyWorking);
       }
     },
-    (msg, agentId) => {
+    (msg, agentId, kind) => {
+      if (kind === 'quota_reset') {
+        if (!notifyPrefs.onQuotaRecovery) return;
+        if (agentId && team.members.includes(agentId)) {
+          enqueueDialogue(agentId, addressed(t('老大快看，我的额度提前重置了！白捡的，快来派活 🎁', 'Boss, look! My quota was reset early. Free work time 🎁')), 'high');
+          return; // 她自己说就够了，不再叠一条提示
+        }
+      }
       if (!agentId || !chatting(agentId)) showToast(msg);
     },
     (connState) => {

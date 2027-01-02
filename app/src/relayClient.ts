@@ -10,7 +10,7 @@ export interface ChatHandlers {
 }
 
 type StateHandler = (state: MonitorState) => void;
-type ToastHandler = (msg: string, agentId?: AgentId) => void;
+type ToastHandler = (msg: string, agentId?: AgentId, kind?: string) => void;
 type ConnHandler = (status: 'offline' | 'relay_only' | 'online') => void;
 
 export class RelayClient {
@@ -105,7 +105,7 @@ export class RelayClient {
         } else if (msg.type === 'agent_event') {
           const title = String(msg.title ?? t('工作室', 'Studio'));
           const body = String(msg.body ?? '');
-          this.onToast(`${title} ${body}`.trim(), msg.agentId as AgentId | undefined);
+          this.onToast(`${title} ${body}`.trim(), msg.agentId as AgentId | undefined, msg.kind);
         } else if (msg.type === 'error') {
           const text = this.errorText(msg);
           if (msg.requestId) this.chat.onError(msg.requestId, text);

@@ -1421,6 +1421,11 @@ body,
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+.quota-gift {
+  font-size: 13px;
+  font-weight: 700;
+  color: #8a4b0c;
+}
 .quota-balance {
   font-size: 22px;
   font-weight: 800;
