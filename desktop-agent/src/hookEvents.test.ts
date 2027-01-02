@@ -43,7 +43,7 @@ function agents(status: AgentStatus, updatedAt: number): Record<AgentId, AgentSn
     confidence: 'low',
     evidence: 'log',
   });
-  return { gemini: snap('gemini'), claude: snap('claude'), gpt: snap('gpt') };
+  return { gemini: snap('gemini'), claude: snap('claude'), gpt: snap('gpt'), deepseek: snap('deepseek') };
 }
 
 interface RunResult {
@@ -256,6 +256,21 @@ test('Cline payloads: string timestamps, workspaceRoots, cancel output and dupli
   });
 });
 
+test('WorkBuddy payloads: approval shows as waiting until the next tool runs', async () => {
+  await withTempDir((dir) =>
+    withServer(async (port, received) => {
+      for (const name of ['UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop']) {
+        const payload = { hook_event_name: name, session_id: 's', cwd: 'C:\\me\\shop', prompt: 'SECRET', tool_input: { command: 'SECRET' } };
+        await runBridge(port, JSON.stringify(payload), 'workbuddy', [], dir);
+      }
+      assert.deepEqual(received.map((e) => e.kind), ['working', 'waiting_approval', 'working', 'done']);
+      assert.equal(received[0].project, 'shop');
+      assert.ok(!JSON.stringify(received).includes('SECRET'));
+      assert.equal(toAgentEvent(received[1])!.agentId, 'deepseek');
+    })
+  );
+});
+
 test('broken input never blocks Windsurf / Kiro / Cline and sends nothing', async () => {
   await withServer(async (port, received) => {
     for (const workbench of ['windsurf', 'kiro', 'cline']) {
@@ -275,6 +290,7 @@ test('installer: WhatIf, merge, backup, idempotence and uninstall keep user hook
       ['Cursor', 'CursorFile', 'stop'],
       ['VSCode', 'VSCodeFile', 'Stop'],
       ['Windsurf', 'WindsurfFile', 'post_cascade_response'],
+      ['WorkBuddy', 'WorkBuddyFile', 'Stop'],
     ];
     for (const [target, param, sharedEvent] of cases) {
       const sub = path.join(dir, target);
@@ -282,7 +298,8 @@ test('installer: WhatIf, merge, backup, idempotence and uninstall keep user hook
       const file = path.join(sub, 'hooks.json');
       const install = (...extra: string[]) => runInstaller('-Target', target, `-${param}`, file, ...extra);
       const read = () => JSON.parse(readFileSync(file, 'utf8'));
-      const original = { custom: '保留', hooks: { [sharedEvent]: [{ command: 'mine' }], userOnly: [{ command: 'mine' }] } };
+      const mine = target === 'WorkBuddy' ? { hooks: [{ type: 'command', command: 'mine' }] } : { command: 'mine' };
+      const original = { custom: '保留', hooks: { [sharedEvent]: [mine], userOnly: [mine] } };
       const text = JSON.stringify(original);
       writeFileSync(file, text);
 

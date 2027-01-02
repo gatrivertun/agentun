@@ -8,8 +8,19 @@ import {
   Texture,
   FederatedPointerEvent,
 } from 'pixi.js';
-import type { AgentId } from './types';
+import { AGENT_IDS, type AgentId } from './types';
+import { lang, t } from './i18n';
 import { PERSONA_CHATTER_SCRIPTS, PERSONA_THOUGHTS } from './personaLines';
+import { PERSONA_CHATTER_SCRIPTS_EN, PERSONA_THOUGHTS_EN } from './personaLinesEn';
+import { findPath, type Block, type Point } from './pathing';
+import { Puppet, puppetMarkers } from './puppet';
+
+/** 有真实状态数据的角色；其余的只在场景里活动 */
+
+/** 起身和坐回时站的位置：椅子左前方的空地，相对工位 */
+const STAND = { x: -112, y: 54 };
+/** 人有宽度，绕开家具时脚底要多留的余量 */
+const BODY = { side: 42, back: 30, front: 12 };
 
 export type SisterAnimState =
   | 'typing'
@@ -79,10 +90,14 @@ interface SisterAssets {
 
 interface SisterRig {
   id: AgentId;
+  /** 骨骼动画角色才有；其余角色逐帧换图 */
+  puppet?: Puppet;
   sprite: Sprite;
   fadeSprite: Sprite; // Cross-fade overlay for silky smooth frame transitions!
   fadeAlpha: number;
   emptyDeskSprite: Sprite; // Stays behind on the floor whenever she leaves her desk!
+  /** 属于她的全部画面元素，不在团队里时一起隐藏 */
+  parts: (Container & { agentunEvents?: Container['eventMode'] })[];
   speakHalo: Graphics; // Subtle glowing floor ring when she is speaking in the top dialogue bar!
   speakHaloTimer: number;
   shadow: Graphics;
@@ -124,57 +139,9 @@ interface SisterRig {
   pokeTimer: number;
   walkDir: number;
   walkOffset: number;
+  /** 正在走的路线；换了目的地就重新找路 */
+  path?: { to: Point; points: Point[] };
 }
-
-const CHATTER_SCRIPTS: { speaker: AgentId; text: string }[][] = [
-  [
-    { speaker: 'gemini', text: 'Claude 姐姐，这版代码边界情况稳不稳呀？✨' },
-    { speaker: 'claude', text: '放心啦，我都逐行核对过了 🌻' },
-    { speaker: 'gpt', text: '单测全绿！今晚奖励自己一把游戏！' },
-  ],
-  [
-    { speaker: 'gpt', text: '好困啊…谁去帮我续杯美式…' },
-    { speaker: 'gemini', text: '自己去咖啡机接啦，别老使唤猫娘喵！' },
-    { speaker: 'claude', text: '哈哈，我顺路帮你们都泡一杯吧 ☕' },
-  ],
-  [
-    { speaker: 'claude', text: '窗外天气真好，待会去跑步机走两步吧~' },
-    { speaker: 'gpt', text: '我拒绝运动！龙只想趴着！🙅‍♀️' },
-    { speaker: 'gemini', text: '老大待会看监控又要笑你啦哈哈！' },
-  ],
-];
-
-const POKE_LINES: Record<AgentId, Record<string, string[]>> = {
-  gemini: {
-    typing: [
-      '老大来视察啦？猫耳雷达全开，正在全速推进 ✨',
-      '别戳猫耳啦，思路要跟着尾巴一起摇跑了喵~',
-      '放心交给我，这版架构稳稳的！',
-    ],
-    coffee: ['呼~ 热拿铁真香，老大也要来一杯吗？☕'],
-    slack: ['呀！老大！我、我这就把手机收起来！', '被抓包了喵…我马上坐直敲键盘！'],
-    sleep: ['唔…喵…再让我趴五分钟嘛…'],
-    fainted: ['星星在转…额度归零了，请求投喂喵…'],
-    default: ['老大好~ 今天也要一起搞定大项目！', '喵呜~ 随时听候老大差遣！'],
-  },
-  claude: {
-    typing: ['正在逐行核对边界情况，老大放心。', '这部分逻辑我再打磨一下，马上就好。'],
-    coffee: ['慢品一口咖啡，灵感源源不断呢 🌻'],
-    waiting: ['老大，方案和改动都准备好了，等你点头批准哦~'],
-    slack: ['咳咳…刚好翻两页书放松一下眼睛！'],
-    sleep: ['zZZ…这本技术书还没看完呢…'],
-    fainted: ['咖啡和额度都见底了，需要紧急补给…'],
-    default: ['老大，有什么需要我帮忙评审的吗？', '向日葵今天也很精神呢 🌻'],
-  },
-  gpt: {
-    typing: ['后端与核心逻辑全速编译中，测试马上绿！', '龙翼待命，接口契约保证分毫不差。'],
-    coffee: ['龙也需要热咖啡提神！☕'],
-    slack: ['龙也需要偶尔打把游戏放松嘛~', '被老大抓现行了！立刻回去写单测！'],
-    stuck: ['双手交叉：我拒绝这样做！🙅‍♀️（快给点提示啦）'],
-    fainted: ['我拒绝继续干活…额度耗尽了，7:45 后再叫我…'],
-    default: ['呼~ 别乱摸龙角哦，会害羞的。', '老大，随时可以派活给我！'],
-  },
-};
 
 function loadHtmlImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -396,7 +363,14 @@ export class OfficeScene {
   private catDir = 1;
 
   // Three sisters
+  /** 在工作室里的角色 */
   private rigs = new Map<AgentId, SisterRig>();
+  /** 加载过的全部角色；没被选进团队的只是藏起来 */
+  private loaded = new Map<AgentId, SisterRig>();
+  private loading = new Map<AgentId, Promise<void>>();
+  private team = new Set<AgentId>();
+  /** 还没连上电脑时没有真实状态，让大家自己找事做 */
+  private demo = true;
   private activeMenuAgent: AgentId | null = null;
   private radialMenu = new Container();
   private bubble = new Container();
@@ -431,7 +405,7 @@ export class OfficeScene {
     this.onDialogue = callbacks?.onDialogue;
   }
 
-  public async init(): Promise<void> {
+  public async init(team: AgentId[]): Promise<void> {
     const rect = this.host.getBoundingClientRect();
     const viewW = Math.max(320, Math.floor(rect.width || window.innerWidth));
     const viewH = Math.max(560, Math.floor(rect.height || window.innerHeight));
@@ -587,8 +561,8 @@ export class OfficeScene {
     });
     this.world.addChild(this.trashSprite);
 
-    // 4. Load & place all three sisters + studio orange pet cat!
-    await this.loadAllThreeSisters();
+    // 4. 团队里的角色 + 橘猫
+    await this.setTeam(team);
     await this.loadStudioPetCat();
 
     // 4.5 Mini live game screen overlay (plays ./assets/v2/game.mp4 if present, else dynamic HUD!)
@@ -899,6 +873,64 @@ export class OfficeScene {
     }
   }
 
+  /** 只显示选中的角色，第一次用到谁才加载谁 */
+  public async setTeam(ids: AgentId[]): Promise<void> {
+    this.team = new Set(ids);
+    for (const id of ids) {
+      if (!this.loading.has(id)) {
+        this.loading.set(
+          id,
+          this.loadAgent(id).catch((err) => {
+            this.loading.delete(id); // 下次还能重试
+            console.warn(`${id} 资源加载失败，先不显示`, err);
+          })
+        );
+      }
+    }
+    await Promise.all(ids.map((id) => this.loading.get(id)));
+    this.applyTeam();
+  }
+
+  public setDemo(on: boolean): void {
+    this.demo = on;
+  }
+
+  private applyTeam(): void {
+    this.rigs.clear();
+    for (const id of AGENT_IDS) {
+      const rig = this.loaded.get(id);
+      if (!rig) continue;
+      const here = this.team.has(id);
+      for (const part of rig.parts) part.renderable = here;
+      for (const part of rig.parts) part.eventMode = here ? part.agentunEvents ?? 'auto' : 'none';
+      if (here) {
+        this.rigs.set(id, rig);
+        continue;
+      }
+      if (rig.routine === 'on_treadmill') this.treadmillRunning = false;
+      rig.routine = 'none';
+      rig.pokeActive = false;
+      this.standUp(rig);
+      if (this.bubbleOwnerId === id) {
+        this.bubbleOwnerId = null;
+        this.bubble.visible = false;
+        this.bubbleTimer = 0;
+      }
+    }
+    this.activeScript = this.activeScript.filter((line) => this.team.has(line.speaker));
+  }
+
+  private loadAgent(id: AgentId): Promise<void> {
+    return id === 'deepseek' ? this.loadDeepSeek() : this.loadSister(id);
+  }
+
+  /** 角色可能比团队设置晚加载完，所以登记时再套用一次 */
+  private addRig(rig: SisterRig): void {
+    for (const part of rig.parts) part.agentunEvents = part.eventMode;
+    this.loaded.set(rig.id, rig);
+    this.applyTeam();
+  }
+
   public setAgentState(id: AgentId, state: SisterAnimState, isRemoteSync = false): void {
     const rig = this.rigs.get(id);
     if (!rig) return;
@@ -914,8 +946,7 @@ export class OfficeScene {
     if (rig.routine === 'on_treadmill') this.treadmillRunning = false;
     rig.routine = 'none';
     rig.routineTimer = 0;
-    rig.posX = rig.homeX;
-    rig.posY = rig.homeY;
+    this.standUp(rig);
     rig.pokeActive = false;
     rig.walkOffset = 0;
     rig.shadow.visible = state === 'walk';
@@ -956,7 +987,8 @@ export class OfficeScene {
    * Boss megaphone command reaction: ONLY the targeted AI(s) look up, acknowledge, and start working!
    */
   public broadcastBossCommand(targets: AgentId[]): void {
-    const uniqueTargets = targets.length > 0 ? targets : (['gemini'] as AgentId[]);
+    const uniqueTargets = targets.filter((id) => this.rigs.has(id));
+    if (!uniqueTargets.length) return;
     for (const id of uniqueTargets) {
       const rig = this.rigs.get(id);
       if (!rig) continue;
@@ -964,8 +996,7 @@ export class OfficeScene {
       rig.manualOverride = false;
       rig.routine = 'none';
       rig.shadow.visible = false;
-      rig.posX = rig.homeX;
-      rig.posY = rig.homeY;
+      this.standUp(rig);
       rig.fadeAlpha = 0;
       rig.fadeSprite.alpha = 0;
       // Look up at the camera/megaphone using their poke/look-up reaction frames!
@@ -982,9 +1013,9 @@ export class OfficeScene {
     }
     const lead = uniqueTargets[0];
     const msg =
-      uniqueTargets.length === 3
-        ? '收到老大广播！三姐妹全员立刻开工 ✨'
-        : '收到老大指令！我立刻开工 ✨';
+      uniqueTargets.length > 2
+        ? t('收到老大广播！全员立刻开工 ✨', 'Heard you, boss! Everyone to work ✨')
+        : t('收到老大指令！我立刻开工 ✨', 'On it, boss ✨');
     this.showBubbleFor(lead, msg, 'high');
   }
 
@@ -998,8 +1029,7 @@ export class OfficeScene {
     rig.manualOverride = false;
     rig.routine = 'none';
     rig.shadow.visible = false;
-    rig.posX = rig.homeX;
-    rig.posY = rig.homeY;
+    this.standUp(rig);
     rig.pokeActive = true;
     rig.pokeFrame = 0;
     rig.pokeTimer = 0;
@@ -1011,10 +1041,10 @@ export class OfficeScene {
     rig.state = 'coffee';
     rig.frameIdx = 0;
     rig.frameTimer = 0;
-    this.showBubbleFor(id, '搞定啦老大！成果已提交，我去喝口热咖啡 ✨', 'high');
+    this.showBubbleFor(id, t('搞定啦老大！成果已提交，我去喝口热咖啡 ✨', 'All done, boss! Off for a hot coffee ✨'), 'high');
   }
 
-  private async loadAllThreeSisters(): Promise<void> {
+  private async loadSister(id: AgentId): Promise<void> {
     // Work Zone cleanly placed in the lower sunlit wooden floor (y: 1185..1580)!
     // Compensate scale for 512px crisp cells (768/512 = 1.5x) so sisters stay full cozy size & razor-sharp!
     const configs: { id: AgentId; x: number; y: number; scale: number; initial: SisterAnimState }[] = [
@@ -1023,7 +1053,7 @@ export class OfficeScene {
       { id: 'gpt', x: 330, y: 1580, scale: 0.97, initial: 'typing' },
     ];
 
-    for (const cfg of configs) {
+    for (const cfg of configs.filter((c) => c.id === id)) {
       // FAST FIRST PAINT: load ONLY typing-a.png initially so the studio opens in < 0.5s!
       const ta = await loadHtmlImage(`./assets/v2/${cfg.id}-typing-a.webp`);
       const initialFrames = sliceGrid2x2(ta, false);
@@ -1111,13 +1141,14 @@ export class OfficeScene {
       monitorHit.cursor = 'pointer';
       monitorHit.on('pointerdown', (e: FederatedPointerEvent) => {
         e.stopPropagation();
-        this.showBubbleFor(cfg.id, '呀，老大在偷看我的屏幕呢 👀', 'high');
+        this.showBubbleFor(cfg.id, t('呀，老大在偷看我的屏幕呢 👀', 'Hey, are you peeking at my screen? 👀'), 'high');
         this.onPeekMonitor?.(cfg.id);
       });
       this.world.addChild(monitorHit);
 
-      this.rigs.set(cfg.id, {
+      this.addRig({
         id: cfg.id,
+        parts: [emptyDeskSprite, shadow, sprite, fadeSprite, speakHalo, monitorHit],
         sprite,
         fadeSprite,
         fadeAlpha: 0,
@@ -1149,6 +1180,58 @@ export class OfficeScene {
       // Silently lazy-load all remaining 8-frame animations in background without blocking startup!
       void this.lazyLoadSisterPacks(cfg.id, assets);
     }
+  }
+
+  /** DeepSeek：骨骼动画角色 */
+  private async loadDeepSeek(): Promise<void> {
+    const id = 'deepseek';
+    const scale = 0.93;
+    const x = 775;
+    const y = Math.min(1740, this.roomRenderH - 60);
+    const puppet = await Puppet.load('./assets/v2/deepseek');
+    const assets = puppetMarkers();
+    const sprite = new Sprite(assets.coffee[0]);
+    const fadeSprite = new Sprite(assets.coffee[0]);
+    for (const s of [sprite, fadeSprite]) {
+      s.position.set(x, y);
+      s.scale.set(scale);
+      s.renderable = false; // 只用来记位置和动作，画面由骨骼动画负责
+      s.eventMode = 'none';
+    }
+    puppet.station.position.set(x, y);
+    puppet.station.scale.set(scale);
+    for (const c of [puppet.station, puppet.roamer]) {
+      c.eventMode = 'static';
+      c.cursor = 'pointer';
+      c.on('pointerdown', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        this.onTapSister(id);
+      });
+    }
+    const shadow = new Graphics();
+    shadow.ellipse(x, y - 12, 46, 12).fill({ color: 0x6b4c32, alpha: 0.22 });
+    shadow.visible = false;
+    const speakHalo = new Graphics();
+    speakHalo.visible = false;
+    const emptyDeskSprite = new Sprite();
+    const monitorHit = new Graphics();
+    monitorHit.roundRect(0, 0, 155, 150, 16).fill({ color: 0x7ee0a8, alpha: 0.001 });
+    monitorHit.position.set(x + 6, y - 245);
+    monitorHit.zIndex = 2600;
+    monitorHit.eventMode = 'static';
+    monitorHit.cursor = 'pointer';
+    monitorHit.on('pointerdown', (e: FederatedPointerEvent) => {
+      e.stopPropagation();
+      this.showBubbleFor(id, t('呀，主人在看我的屏幕吗 👀', 'Oh, are you looking at my screen? 👀'), 'high');
+      this.onPeekMonitor?.(id);
+    });
+    this.world.addChild(shadow, speakHalo, puppet.station, puppet.roamer, sprite, fadeSprite, monitorHit);
+    this.addRig({
+      id, puppet, parts: [shadow, speakHalo, puppet.station, puppet.roamer, monitorHit], sprite, fadeSprite, fadeAlpha: 0, emptyDeskSprite, speakHalo, speakHaloTimer: 0, shadow, assets,
+      state: 'coffee', manualOverride: false, homeX: x, homeY: y, baseScale: scale,
+      frameIdx: 0, frameTimer: 0, pauseTimer: 0, sipCount: 0, routine: 'none', routineTimer: 0,
+      posX: x, posY: y, pokeActive: false, pokeFrame: 0, pokeTimer: 0, walkDir: 1, walkOffset: 0,
+    });
   }
 
   private async lazyLoadSisterPacks(id: AgentId, assets: SisterAssets): Promise<void> {
@@ -1262,14 +1345,14 @@ export class OfficeScene {
     this.world.addChild(this.bubble);
 
     const actions: { state: SisterAnimState | 'peek' | 'auto'; label: string; dx: number; dy: number }[] = [
-      { state: 'typing', label: '⌨️ 干活', dx: -118, dy: -215 },
-      { state: 'coffee', label: '☕ 咖啡', dx: 0, dy: -240 },
-      { state: 'slack', label: '🎮 摸鱼', dx: 118, dy: -215 },
-      { state: 'sleep', label: '💤 睡觉', dx: -118, dy: -162 },
-      { state: 'walk', label: '🚶 散步', dx: 0, dy: -162 },
-      { state: 'fainted', label: '😵 昏倒', dx: 118, dy: -162 },
-      { state: 'peek', label: '🖥️ 看屏幕', dx: -62, dy: -108 },
-      { state: 'auto', label: '🔄 自动', dx: 62, dy: -108 },
+      { state: 'typing', label: t('⌨️ 干活', '⌨️ Work'), dx: -118, dy: -215 },
+      { state: 'coffee', label: t('☕ 咖啡', '☕ Coffee'), dx: 0, dy: -240 },
+      { state: 'slack', label: t('🎮 摸鱼', '🎮 Play'), dx: 118, dy: -215 },
+      { state: 'sleep', label: t('💤 睡觉', '💤 Sleep'), dx: -118, dy: -162 },
+      { state: 'walk', label: t('🚶 散步', '🚶 Walk'), dx: 0, dy: -162 },
+      { state: 'fainted', label: t('😵 昏倒', '😵 Faint'), dx: 118, dy: -162 },
+      { state: 'peek', label: t('🖥️ 看屏幕', '🖥️ Screen'), dx: -62, dy: -108 },
+      { state: 'auto', label: t('🔄 自动', '🔄 Auto'), dx: 62, dy: -108 },
     ];
 
     for (const act of actions) {
@@ -1304,7 +1387,7 @@ export class OfficeScene {
             this.onPeekMonitor?.(targetId);
           } else if (act.state === 'auto') {
             this.clearManualOverride(targetId);
-            this.showBubbleFor(targetId, '已恢复跟随真实状态自动同步 ✨');
+            this.showBubbleFor(targetId, t('已恢复跟随真实状态自动同步 ✨', 'Back in sync with the real status ✨'));
           } else {
             const rig = this.rigs.get(targetId);
             if (rig) rig.manualOverride = true;
@@ -1346,14 +1429,14 @@ export class OfficeScene {
     if (!rig) return;
     if (this.isSpotOccupied(routine, id)) {
       const labelMap: Record<string, string> = {
-        to_treadmill: '跑步机',
-        to_sofa: '沙发',
-        to_coffee: '咖啡机',
-        to_bookshelf: '书架',
-        to_petcat: '橘猫',
-        to_trash: '垃圾桶',
+        to_treadmill: t('跑步机', 'The treadmill'),
+        to_sofa: t('沙发', 'The sofa'),
+        to_coffee: t('咖啡机', 'The coffee machine'),
+        to_bookshelf: t('书架', 'The bookshelf'),
+        to_petcat: t('橘猫', 'The cat'),
+        to_trash: t('垃圾桶', 'The bin'),
       };
-      this.showBubbleFor(id, `${labelMap[routine] ?? '那里'}有人在用啦，等会儿再去~`);
+      this.showBubbleFor(id, t(`${labelMap[routine]}有人在用啦，等会儿再去~`, `${labelMap[routine]} is taken. Later~`));
       return;
     }
     if (rig.routine === 'on_treadmill') this.treadmillRunning = false;
@@ -1365,8 +1448,7 @@ export class OfficeScene {
     rig.frameTimer = 0;
     rig.routine = routine;
     // Stand up cleanly outside her chair (left/front of desk) so she never clips the desk!
-    rig.posX = rig.homeX - 105;
-    rig.posY = rig.homeY + 24;
+    this.standUp(rig);
     rig.shadow.visible = true;
   }
 
@@ -1391,9 +1473,32 @@ export class OfficeScene {
     chosen.frameTimer = 0;
     chosen.routine = routine;
     // Stand up cleanly outside her chair (left/front of desk) so she never clips the desk!
-    chosen.posX = chosen.homeX - 105;
-    chosen.posY = chosen.homeY + 24;
+    this.standUp(chosen);
     chosen.shadow.visible = true;
+  }
+
+  /** 离开椅子，站到桌椅外面；顺便丢掉旧路线 */
+  private standUp(rig: SisterRig): void {
+    rig.posX = rig.homeX + STAND.x;
+    rig.posY = rig.homeY + STAND.y;
+    rig.path = undefined;
+  }
+
+  /** 绕开所有桌椅、跑步机、垃圾桶和靠墙家具的路线 */
+  private route(from: Point, to: Point): Point[] {
+    const grow = (b: Block): Block => ({ left: b.left - BODY.side, right: b.right + BODY.side, top: b.top - BODY.back, bottom: b.bottom + BODY.front });
+    const blocks = [
+      // 每个工位：椅子到桌腿的占地
+      ...Array.from(this.rigs.values(), (r) => ({ left: r.homeX - 162, right: r.homeX + 168, top: r.homeY - 68, bottom: r.homeY + 36 })),
+      { left: 768, right: 925, top: 832, bottom: 890 },
+      { left: 812, right: 880, top: 1440, bottom: 1466 },
+    ].map(grow);
+    // 书架、沙发、咖啡柜这一排
+    blocks.push({ left: -99, right: this.ROOM_W + 99, top: -99, bottom: this.roomRenderH * 0.345 });
+    const bottom = Math.max(1780, ...Array.from(this.rigs.values(), (r) => r.homeY + STAND.y + 20));
+    // 桌子背后一人高的范围：走过去会被显示器和椅背挡住
+    const avoid = Array.from(this.rigs.values(), (r) => ({ left: r.homeX - 205, right: r.homeX + 210, top: r.homeY - 250, bottom: r.homeY - 98 }));
+    return findPath(from, to, blocks, avoid, { left: 48, top: 360, right: this.ROOM_W - 48, bottom });
   }
 
   private onTapSister(id: AgentId): void {
@@ -1435,7 +1540,7 @@ export class OfficeScene {
   private showBubbleFor(id: AgentId, customText?: string, _priority: 'high' | 'normal' = 'normal'): void {
     const rig = this.rigs.get(id);
     if (!rig) return;
-    const thoughts = PERSONA_THOUGHTS[id];
+    const thoughts = (lang === 'en' ? PERSONA_THOUGHTS_EN : PERSONA_THOUGHTS)[id];
     const line = customText ?? thoughts[Math.floor(Math.random() * thoughts.length)];
 
     this.bubbleOwnerId = id;
@@ -1624,54 +1729,30 @@ export class OfficeScene {
       // Autonomous routines: walk to coffee machine to refill, or jog on the treadmill!
       if (rig.routine !== 'none') {
         const moveToward = (tx: number, ty: number, speed: number): boolean => {
-          const dx = tx - rig.posX;
-          const dy = ty - rig.posY;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 12) {
-            rig.posX = tx;
-            rig.posY = ty;
-            return true;
+          if (!rig.path || Math.hypot(rig.path.to.x - tx, rig.path.to.y - ty) > 8) {
+            const to = { x: tx, y: ty };
+            rig.path = { to, points: this.route({ x: rig.posX, y: rig.posY }, to) };
           }
-          let vx = dx / dist;
-          let vy = dy / dist;
-
-          // Smoothly fade obstacle avoidance to 0 as she nears her destination (no sudden snap/stutter!)
-          const avoidWeight = Math.min(1, Math.max(0, (dist - 28) / 95));
-          if (avoidWeight > 0) {
-            for (const other of this.rigs.values()) {
-              const ox = other.homeX + 18;
-              const oy = other.homeY - 36;
-              const rx = 185;
-              const ry = 115;
-              const ndx = (rig.posX - ox) / rx;
-              const ndy = (rig.posY - oy) / ry;
-              const nd = Math.hypot(ndx, ndy);
-              if (nd < 1.15 && nd > 0.01) {
-                const push = (1.15 - nd) * 2.2 * avoidWeight;
-                vx += (ndx / nd) * push;
-                vy += (ndy / nd) * push;
-              }
+          const points = rig.path.points;
+          let step = speed * dt;
+          while (points.length > 0) {
+            const dx = points[0].x - rig.posX;
+            const dy = points[0].y - rig.posY;
+            const dist = Math.hypot(dx, dy);
+            if (dist > step) {
+              rig.posX += (dx / dist) * step;
+              rig.posY += (dy / dist) * step;
+              // 几乎竖着走时保持原来的朝向，免得来回翻面
+              if (Math.abs(dx) > dist * 0.15) rig.walkDir = dx > 0 ? 1 : -1;
+              return false;
             }
-            // Also steer smoothly around the treadmill unless heading onto it!
-            if (rig.routine !== 'to_treadmill' && rig.routine !== 'on_treadmill') {
-              const tdx = (rig.posX - 845) / 125;
-              const tdy = (rig.posY - 865) / 90;
-              const td = Math.hypot(tdx, tdy);
-              if (td < 1.15 && td > 0.01) {
-                const push = (1.15 - td) * 2.4 * avoidWeight;
-                vx += (tdx / td) * push;
-                vy += (tdy / td) * push;
-              }
-            }
-            const vLen = Math.hypot(vx, vy) || 1;
-            vx /= vLen;
-            vy /= vLen;
+            rig.posX = points[0].x;
+            rig.posY = points[0].y;
+            step -= dist;
+            points.shift();
           }
-
-          rig.walkDir = vx >= 0 ? 1 : -1;
-          rig.posX = Math.max(60, Math.min(this.ROOM_W - 60, rig.posX + vx * speed * dt));
-          rig.posY = Math.max(360, Math.min(1680, rig.posY + vy * speed * dt));
-          return false;
+          rig.path = undefined;
+          return true;
         };
 
         rig.frameTimer += dt;
@@ -1703,7 +1784,7 @@ export class OfficeScene {
           if (rig.routineTimer <= 0) rig.routine = 'return_coffee';
         } else if (rig.routine === 'return_coffee') {
           setTexSmooth(rig, walkFrames[rig.frameIdx]);
-          if (moveToward(rig.homeX - 82, rig.homeY + 16, 92)) {
+          if (moveToward(rig.homeX + STAND.x, rig.homeY + STAND.y, 92)) {
             rig.routine = 'none';
             rig.shadow.visible = false;
             rig.frameIdx = 0;
@@ -1722,7 +1803,7 @@ export class OfficeScene {
           if (rig.routineTimer <= 0) rig.routine = 'return_book';
         } else if (rig.routine === 'return_book') {
           setTexSmooth(rig, walkFrames[rig.frameIdx]);
-          if (moveToward(rig.homeX - 82, rig.homeY + 16, 92)) {
+          if (moveToward(rig.homeX + STAND.x, rig.homeY + STAND.y, 92)) {
             rig.routine = 'none';
             rig.shadow.visible = false;
             rig.state = 'reading';
@@ -1786,7 +1867,7 @@ export class OfficeScene {
           }
         } else if (rig.routine === 'returning') {
           setTexSmooth(rig, walkFrames[rig.frameIdx]);
-          if (moveToward(rig.homeX - 82, rig.homeY + 16, 85)) {
+          if (moveToward(rig.homeX + STAND.x, rig.homeY + STAND.y, 85)) {
             rig.routine = 'none';
             rig.shadow.visible = false;
             rig.frameIdx = 0;
@@ -1813,11 +1894,12 @@ export class OfficeScene {
           rig.frameIdx = (rig.frameIdx + 1) % rig.assets.walk.length;
         }
         rig.sprite.texture = rig.assets.walk[rig.frameIdx];
+        // 在自己桌子前面的空地来回走
         rig.sprite.x = rig.homeX + rig.walkOffset;
-        rig.sprite.y = rig.homeY + 18;
+        rig.sprite.y = rig.homeY + STAND.y + 14;
         rig.sprite.scale.set(rig.walkDir * rig.baseScale * 0.56, rig.baseScale * 0.56);
         rig.shadow.x = rig.walkOffset;
-        rig.shadow.y = 0;
+        rig.shadow.y = STAND.y + 14;
         continue;
       }
 
@@ -1894,8 +1976,7 @@ export class OfficeScene {
               if (rig.sipCount >= 2) {
                 rig.sipCount = 0;
                 rig.routine = 'to_coffee';
-                rig.posX = rig.homeX;
-                rig.posY = rig.homeY;
+                this.standUp(rig);
               }
             }
           }
@@ -1976,6 +2057,14 @@ export class OfficeScene {
       rig.sprite.zIndex = z;
       rig.fadeSprite.zIndex = z + 1;
       rig.shadow.zIndex = z - 2;
+      if (rig.puppet) {
+        rig.emptyDeskSprite.visible = false;
+        rig.puppet.station.zIndex = Math.round(rig.homeY);
+        rig.puppet.roamer.position.copyFrom(rig.sprite.position);
+        rig.puppet.roamer.scale.copyFrom(rig.sprite.scale);
+        rig.puppet.roamer.zIndex = z;
+        rig.puppet.update(rig.sprite.texture.label ?? 'typing', dt);
+      }
     }
 
     // 3.7 Free-roam idle scheduler: when an AI is NOT working (not typing/waiting/stuck/fainted),
@@ -1988,13 +2077,14 @@ export class OfficeScene {
         if (
           rig.routine === 'none' &&
           !rig.pokeActive &&
-          rig.state !== 'typing' &&
+          (rig.state !== 'typing' || this.demo) &&
           rig.state !== 'waiting' &&
           rig.state !== 'stuck' &&
           rig.state !== 'fainted'
         ) {
           if (Math.random() < 0.65) {
-            const next = idlePool[Math.floor(Math.random() * idlePool.length)];
+            const pool = this.demo ? [...idlePool, 'typing' as const, 'typing' as const] : idlePool;
+            const next = pool[Math.floor(Math.random() * pool.length)];
             this.setAgentState(rig.id, next, true);
           }
         }
@@ -2014,13 +2104,14 @@ export class OfficeScene {
       if (this.chatterCooldown <= 0) {
         this.chatterCooldown = 10 + Math.random() * 10;
         if (Math.random() < 0.45) {
-          const pick = PERSONA_CHATTER_SCRIPTS[Math.floor(Math.random() * PERSONA_CHATTER_SCRIPTS.length)];
-          this.activeScript = [...pick];
+          // 只演在场的人的对话
+          const scripts = (lang === 'en' ? PERSONA_CHATTER_SCRIPTS_EN : PERSONA_CHATTER_SCRIPTS).filter((lines) => lines.every((l) => this.rigs.has(l.speaker)));
+          this.activeScript = scripts.length ? [...scripts[Math.floor(Math.random() * scripts.length)]] : [];
           this.scriptStepTimer = 0.2;
         } else {
-          const ids: AgentId[] = ['gemini', 'claude', 'gpt'];
+          const ids: AgentId[] = Array.from(this.rigs.keys());
           const who = ids[Math.floor(Math.random() * ids.length)];
-          this.showBubbleFor(who);
+          if (who) this.showBubbleFor(who);
         }
       }
     }

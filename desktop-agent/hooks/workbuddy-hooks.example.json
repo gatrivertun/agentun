@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"__NOTIFY_HOOK__\" --workbench workbuddy", "timeout": 5 }] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "node \"__NOTIFY_HOOK__\" --workbench workbuddy", "timeout": 5 }] }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "node \"__NOTIFY_HOOK__\" --workbench workbuddy", "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"__NOTIFY_HOOK__\" --workbench workbuddy", "timeout": 5 }] }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import type { AgentId, AgentSnapshot, AgentStatus } from './logScanner.ts';
+import { t } from './lang.ts';
 
 export const DEFAULT_HOOK_PORT = 43120;
 export const HOOK_EVIDENCE_PREFIX = 'Hook 事件';
@@ -34,13 +35,21 @@ const WORKBENCHES: Record<string, { agentId: AgentId; label: string; sharesRole:
   vscode: { agentId: 'gemini', label: 'VS Code Copilot', sharesRole: true },
   windsurf: { agentId: 'gemini', label: 'Windsurf', sharesRole: true },
   kiro: { agentId: 'gemini', label: 'Kiro', sharesRole: true },
+  workbuddy: { agentId: 'deepseek', label: 'WorkBuddy', sharesRole: true },
   cline: { agentId: 'gemini', label: 'Cline', sharesRole: true },
   'claude-code': { agentId: 'claude', label: 'Claude Code', sharesRole: false },
   codex: { agentId: 'gpt', label: 'Codex', sharesRole: false },
 };
 
+/** 多个角色都可能在用的软件，由手机上选的团队决定让谁动起来 */
+let ownerOf = (_workbenchId: string, fallback: AgentId): AgentId => fallback;
+export function setRoleResolver(fn: typeof ownerOf): void {
+  ownerOf = fn;
+}
+
 export function agentIdForEvent(ev: HookEvent): AgentId {
-  return WORKBENCHES[ev.workbenchId].agentId;
+  const wb = WORKBENCHES[ev.workbenchId];
+  return wb.sharesRole ? ownerOf(ev.workbenchId, wb.agentId) : wb.agentId;
 }
 
 export function parseHookEvent(raw: unknown, nowMs = Date.now()): HookEvent | null {
@@ -130,10 +139,10 @@ export class HookEventStore {
 export function toAgentEvent(ev: HookEvent): Record<string, unknown> | null {
   const label = WORKBENCHES[ev.workbenchId].label;
   const titles: Partial<Record<HookKind, string>> = {
-    done: `✨ ${label} 任务完成！`,
-    waiting_approval: `✋ ${label} 正在等你批准`,
-    error: `⚠️ ${label} 任务出错了`,
-    quota_exhausted: `😵 ${label} 额度耗尽`,
+    done: t(`✨ ${label} 任务完成！`, `✨ ${label} finished!`),
+    waiting_approval: t(`✋ ${label} 正在等你批准`, `✋ ${label} needs your approval`),
+    error: t(`⚠️ ${label} 任务出错了`, `⚠️ ${label} ran into an error`),
+    quota_exhausted: t(`😵 ${label} 额度耗尽`, `😵 ${label} is out of quota`),
   };
   const title = titles[ev.kind];
   if (!title) return null;

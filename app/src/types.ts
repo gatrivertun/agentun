@@ -1,4 +1,7 @@
-export type AgentId = 'gemini' | 'claude' | 'gpt';
+import { t } from './i18n';
+
+export type AgentId = 'gemini' | 'claude' | 'gpt' | 'deepseek';
+export const AGENT_IDS: AgentId[] = ['gemini', 'claude', 'gpt', 'deepseek'];
 
 export type AgentStatus =
   | 'unknown'
@@ -22,11 +25,25 @@ export type AgentAction =
   | 'waiting'
   | 'stuck';
 
-export interface AgentQuotaInfo {
-  fiveHourPct?: number | null;
-  weeklyPct?: number | null;
-  resetAt?: string | null;
-  statusLabel?: string;
+export interface QuotaWindow {
+  key: 'five_hour' | 'weekly';
+  usedPercent: number;
+  /** null 表示窗口已重置 */
+  resetsAt: string | null;
+  windowMinutes: number;
+}
+
+export interface AgentQuota {
+  windows: QuotaWindow[];
+  capturedAt: string;
+}
+
+/** 按量付费的模型没有额度窗口，只有余额 */
+export interface AgentBalance {
+  currency: string;
+  total: number;
+  enough: boolean;
+  capturedAt: string;
 }
 
 export interface AgentSnapshot {
@@ -39,7 +56,8 @@ export interface AgentSnapshot {
   confidence: 'high' | 'medium' | 'low';
   evidence: string;
   activeSessions?: number;
-  quota?: AgentQuotaInfo;
+  quota?: AgentQuota;
+  balance?: AgentBalance;
 }
 
 export interface PatrolLogEntry {
@@ -53,7 +71,10 @@ export interface MonitorState {
   desktopOnline: boolean;
   desktopLastSeen: string | null;
   lastPatrolAt: string | null;
-  agents: Record<AgentId, AgentSnapshot>;
+  /** 旧版电脑端不会带 deepseek */
+  agents: Partial<Record<AgentId, AgentSnapshot>>;
+  /** 电脑上有没有装能在手机上对话的软件；旧版电脑端没有这一项 */
+  captains?: Record<'claude-code' | 'codex', { available: boolean }>;
   logs: PatrolLogEntry[];
 }
 
@@ -62,72 +83,21 @@ export interface RelaySettings {
   mobileToken: string;
 }
 
-export type WorkbenchId = 'antigravity' | 'cursor' | 'vscode' | 'custom';
+export const statusLabel = (s: AgentStatus): string =>
+  ({
+    unknown: t('未知', 'Unknown'),
+    working: t('干活中', 'Working'),
+    waiting_approval: t('等批准', 'Needs approval'),
+    done: t('干完了', 'Done'),
+    slacking: t('摸鱼中', 'On a break'),
+    sleeping: t('睡觉中', 'Asleep'),
+    stuck: t('卡住了', 'Stuck'),
+    quota_exhausted: t('额度耗尽', 'Out of quota'),
+  })[s] ?? s;
 
-export interface WorkbenchPrefs {
-  id: WorkbenchId;
-  customUrl: string;
-}
-
-export const WORKBENCHES: Record<WorkbenchId, { label: string; url: string }> = {
-  antigravity: { label: 'Antigravity', url: 'https://antigravity.google.com' },
-  cursor: { label: 'Cursor', url: 'https://cursor.com/agents' },
-  vscode: { label: 'VS Code Copilot', url: 'https://github.com/copilot/agents' },
-  custom: { label: '自定义 URL', url: '' },
-};
-
-export const STATUS_META: Record<
-  AgentStatus,
-  { label: string; badgeClass: string; defaultAction: Exclude<AgentAction, 'auto'> }
-> = {
-  unknown: { label: '未知', badgeClass: 'st-unknown', defaultAction: 'waiting' },
-  working: { label: '干活中', badgeClass: 'st-work', defaultAction: 'typing' },
-  waiting_approval: { label: '等批准', badgeClass: 'st-wait', defaultAction: 'waiting' },
-  done: { label: '干完了', badgeClass: 'st-done', defaultAction: 'stretching' },
-  slacking: { label: '摸鱼中', badgeClass: 'st-slack', defaultAction: 'phone' },
-  sleeping: { label: '睡觉中', badgeClass: 'st-sleep', defaultAction: 'sleeping' },
-  stuck: { label: '卡住了', badgeClass: 'st-stuck', defaultAction: 'stuck' },
-  quota_exhausted: { label: '额度耗尽', badgeClass: 'st-quota', defaultAction: 'fainted' },
-};
-
-export const ACTION_LIST: { id: AgentAction; label: string }[] = [
-  { id: 'auto', label: '自动' },
-  { id: 'typing', label: '敲键盘' },
-  { id: 'coffee', label: '喝咖啡' },
-  { id: 'phone', label: '玩手机' },
-  { id: 'gaming', label: '打游戏' },
-  { id: 'sleeping', label: '睡觉' },
-  { id: 'stretching', label: '伸展' },
-  { id: 'waiting', label: '等批准' },
-  { id: 'stuck', label: '卡住' },
-  { id: 'fainted', label: '昏倒' },
-];
-
-export const AGENT_PROFILES: Record<
-  AgentId,
-  {
-    displayName: string;
-    subtitle: string;
-    avatar: string;
-    accent: string;
-  }
-> = {
-  gemini: {
-    displayName: 'Gemini',
-    subtitle: '星空猫娘 · 主控',
-    avatar: './assets/gemini-q.png',
-    accent: '#6c5ce7',
-  },
-  claude: {
-    displayName: 'Claude',
-    subtitle: '向日葵 · 评审',
-    avatar: './assets/claude-q.png',
-    accent: '#e17055',
-  },
-  gpt: {
-    displayName: 'GPT (Codex)',
-    subtitle: '银白龙娘 · 后端',
-    avatar: './assets/gpt-q.png',
-    accent: '#8e7cc3',
-  },
+export const AGENT_PROFILES: Record<AgentId, { displayName: string; icon: string; color: string }> = {
+  gemini: { displayName: 'Gemini', icon: '🐱', color: '#5c5ce0' },
+  claude: { displayName: 'Claude', icon: '🌻', color: '#e07a38' },
+  gpt: { displayName: 'GPT', icon: '🐉', color: '#8a6be0' },
+  deepseek: { displayName: 'DeepSeek', icon: '🐳', color: '#3b66d6' },
 };

@@ -1,0 +1,59 @@
+sofa.webp
+size: 512, 1024
+filter: Linear, Linear
+ahoge
+bounds: 391, 572, 116, 63
+arm_far
+bounds: 347, 154, 121, 113
+arm_near
+bounds: 379, 914, 129, 103
+back_hair
+bounds: 2, 2, 343, 391
+bottomwear
+bounds: 213, 395, 206, 175
+bow
+bounds: 421, 269, 66, 42
+ear_far
+bounds: 230, 954, 50, 43
+ear_near
+bounds: 178, 749, 103, 75
+eyeclosed-l
+bounds: 107, 982, 24, 8
+eyeclosed-r
+bounds: 107, 1001, 56, 13
+eyehappy-l
+bounds: 38, 982, 24, 13
+eyehappy-r
+bounds: 38, 1001, 45, 18
+eyelash-l
+bounds: 470, 154, 35, 32
+eyelash-r
+bounds: 347, 269, 63, 43
+eyewhite-l
+bounds: 178, 701, 25, 43
+eyewhite-r
+bounds: 175, 954, 53, 45
+face
+bounds: 2, 657, 174, 171
+footwear
+bounds: 379, 749, 126, 163
+front_hair
+bounds: 2, 395, 209, 260
+headband
+bounds: 175, 830, 202, 122
+irides-l
+bounds: 85, 982, 20, 39
+irides-r
+bounds: 178, 657, 33, 42
+legwear
+bounds: 347, 2, 160, 150
+mouth
+bounds: 64, 982, 18, 8
+neck
+bounds: 2, 982, 34, 35
+p_phone
+bounds: 283, 749, 50, 79
+tail
+bounds: 2, 830, 171, 150
+topwear
+bounds: 213, 572, 176, 175

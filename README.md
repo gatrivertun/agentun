@@ -1,11 +1,13 @@
 # 🐾 agentun — 二次元治愈风多 AI 工作室监控与远程主控 App
 
-> **把你电脑后台默默干活的 Claude Code、Codex (GPT) 和 Antigravity (Gemini)，变成住在阳光工作室里的三位二次元姐妹！**
+> **把你电脑后台默默干活的 Claude Code、Codex (GPT) 和 Antigravity (Gemini)，变成住在阳光工作室里的二次元 AI 伙伴！**
 
 不管你是在通勤、出门逛街还是跨国出差，打开手机上的 **`agentun`**，就能随时推开工作室的门：
 - **实时状态驱动动画**：当前开箱支持 **Antigravity（主控）+ Claude Code / Codex (GPT) / Antigravity (Gemini)**，谁在电脑上敲代码、谁干完活去接咖啡、谁闲着在打游戏/看书/躺沙发/上跑步机/撸橘猫，全由真实本地日志驱动，0 额外大模型 Token 消耗；
 - **系统级锁屏强提醒（Firebase FCM v1）**：支持 Antigravity 整轮完工主动调 `POST /notify` 触发 **Firebase FCM 最高优先级推送**（带响铃、震动、顶部横幅，App 切后台/锁屏也能 1 秒必达）；
 - **一键滑出官方 Antigravity 主控**：点右下角 **`⚡ 主控`** 通过深森林绿顶栏 Chrome Custom Tabs 无缝滑出官方 `antigravity.google.com`，共享手机登录态，100% 支持续聊、传图片附件、切模型与 Review 代码；
+- **手机上直接派活**：主控选 **Claude Code** 或 **Codex**，就能在手机上接着聊、派新活；它改文件、跑命令前都会先发到手机等你批准，也可以让它去叫别的 AI 帮忙；
+- **自己挑团队**：第一次打开先选你在用的 AI，只有选中的角色会来上班，额度也只显示她们的；支持中文和英文；
 - **插件式多工具扩展**：可通过 Hook 实验性接入 **Cursor / VS Code Copilot / Windsurf / Kiro / Cline**（见下方状态表），后续可扩展 **Gemini CLI / OpenCode / Aider** 等 AI 工具。
 
 ---
@@ -13,7 +15,19 @@
 ## 🚀 10 秒傻瓜式一键打通（推荐！）
 
 1. **电脑端**：直接双击仓库根目录的 **`一键安装.bat`**（会自动装依赖、部署免费 Cloudflare 中转、生成安全密钥、自动检测并挂载 Cursor / VS Code / Windsurf / Kiro 的 Hook，最后打印一行 **「一键配对码 (`agentun://pair?...`)」** 并启动守护进程）；
-2. **手机端**：安装最新 APK 后打开 **`agentun`** → 点左上角 **`⚙️`** → 把那一行 **`一键配对码`** 粘进最上面的框（自动填好地址和密钥）→ 点 **`⏻`** 电源键，变绿即全部打通！
+2. **手机端**：安装最新 APK 后打开 **`agentun`** → 点左上角 **`⚙️`** → 点 **`扫码连接`**，扫电脑上弹出的二维码，变绿即全部打通！二维码关掉了就双击 **`手机配对.bat`** 再显示一次；不方便扫码也可以粘贴配对码。**二维码和配对码别发给别人**，拿到的人能在你电脑上派活。
+
+---
+
+### 更新到新版本
+
+双击仓库根目录的 **`一键更新.bat`**，再安装新的 APK。密钥和配对都会保留。手机聊天需要电脑端、中转、APK 三个都是新版。
+
+### 显示 DeepSeek 余额（可选）
+
+在 `desktop-agent/.env` 里填上 `DEEPSEEK_API_KEY`，重启电脑端。密钥只在你电脑上用来查官方余额接口，不会发给中转和手机。
+
+> agentun 是爱好者做的非官方开源项目，与 Anthropic、OpenAI、Google、DeepSeek、腾讯等公司无关，角色形象均为原创拟人。
 
 ---
 
@@ -37,9 +51,9 @@
 ## 🧩 支持的 AI 工具与扩展说明
 
 - **当前开箱支持**：
-  - 顶层主控：**Antigravity**（手机端一键内嵌官方移动端）
-  - 实时状态监控：**Claude Code CLI**、**OpenAI Codex CLI**、**Antigravity (Gemini)**
-- **IDE Hook 接入（实验性）**：Cursor / VS Code Copilot / Windsurf / Kiro / Cline，见下方状态表
+  - 手机聊天、派活：**Claude Code**、**Codex**；**Antigravity** 一键打开官方移动端
+  - 实时状态监控：**Claude Code**、**Codex**、**Antigravity (Gemini)**、**DeepSeek**（DSH 或 Claude Code 里用 DeepSeek 模型，测试版）
+- **IDE Hook 接入（实验性）**：Cursor / VS Code Copilot / Windsurf / Kiro / WorkBuddy / Cline，见下方状态表
 - **如何接入你自己的其他 AI 工具（如 Gemini CLI / OpenCode / Aider）**：
   - 只需在 `desktop-agent/src/logScanner.ts` 中新增对应工具的本地日志目录扫描逻辑，即可无缝复用整套 Cloudflare 中转、窥屏、工作室动画与 FCM 锁屏推送！
 
@@ -54,11 +68,13 @@
 | VS Code Copilot | `~/.copilot/hooks/tunsagent.json` | 仅模拟 | 开工、完成 |
 | Windsurf | `~/.codeium/windsurf/hooks.json` | 仅模拟 ⚠️ | 开工、完成 |
 | Kiro | IDE：`<项目>/.kiro/hooks/`；CLI：agent 配置文件 | 仅模拟 ⚠️ | 开工、完成；需按项目或 agent 安装 |
+| DSH（DeepSeek Harness） | 本地会话日志 | 仅模拟 | 开工、完成、等批准、出错；需要 Node 22.15 以上 |
+| WorkBuddy | `~/.workbuddy/settings.json` | 仅模拟 ⚠️ | 开工、等批准、完成 |
 | Cline | `文档\Cline\Hooks\<事件名>.ps1` | 仅模拟 ⚠️ | 开工、完成、取消；需确认你的 Cline 版本支持 Windows Hook |
 | Trae | — | 暂不支持 / 待核实 | 尚未核实其是否提供可用的生命周期 Hook |
 
 - ⚠️ 表示配置路径和字段格式尚未与官方文档核对，可能随 IDE 版本变化，请先用 `-WhatIf` 预览。
-- 目前没有任何一家 IDE Hook 达到「已实机验证」。五家 IDE 共用主控（Gemini）角色，且都还不支持「等待批准」提醒。
+- 目前没有任何一家 IDE Hook 达到「已实机验证」。这些软件默认由 Gemini（WorkBuddy 由 DeepSeek）来演，可以在手机「设置 → 我的团队」里改；除 WorkBuddy 外都还不支持「等待批准」提醒。
 
 ### 安装 / 卸载 IDE Hook（Windows）
 

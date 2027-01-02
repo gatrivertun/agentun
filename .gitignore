@@ -12,3 +12,5 @@ art-src-archive/
 _hunyuan_info.json
 .DS_Store
 Thumbs.db
+.data/
+relay/.wrangler/

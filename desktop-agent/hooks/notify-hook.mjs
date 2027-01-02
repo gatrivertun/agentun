@@ -1,5 +1,5 @@
 // IDE Hook → desktop-agent 轻量桥接。任何失败都静默并以 0 退出，绝不阻断 IDE。
-// 用法: node notify-hook.mjs --workbench cursor|vscode|windsurf|kiro|cline|antigravity|claude-code|codex
+// 用法: node notify-hook.mjs --workbench cursor|vscode|windsurf|kiro|cline|workbuddy|antigravity|claude-code|codex
 //       [--event agentStop]  stdin 不带事件名时由配置指明（Kiro IDE、Cline 包装脚本）
 //       [--kind done]        直接指定类型，用于手动测试
 // 不转发提示词或回复正文，只发送事件类型、会话 ID 和项目目录名。
@@ -44,6 +44,10 @@ function detectKind(eventName, input) {
     case 'agentstop': // Kiro IDE
     case 'taskcomplete': // Cline
       return 'done';
+    case 'posttooluse': // WorkBuddy：批准后继续干活
+      return 'working';
+    case 'permissionrequest': // WorkBuddy
+      return 'waiting_approval';
     case 'taskcancel': // Cline
       return 'stopped';
     case 'stop':

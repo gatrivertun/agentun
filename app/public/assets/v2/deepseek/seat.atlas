@@ -1,0 +1,69 @@
+seat.webp
+size: 512, 1024
+filter: Linear, Linear
+ahoge
+bounds: 110, 659, 97, 53
+arm_far
+bounds: 209, 659, 80, 50
+arm_near
+bounds: 143, 562, 173, 95
+back_hair
+bounds: 2, 2, 297, 370
+bottomwear
+bounds: 2, 374, 288, 160
+bow
+bounds: 264, 763, 67, 43
+ear
+bounds: 407, 568, 93, 80
+eyeclosed
+bounds: 452, 764, 23, 9
+eyelash
+bounds: 368, 781, 30, 40
+eyewhite
+bounds: 487, 2, 22, 42
+face
+bounds: 318, 568, 87, 136
+front_hair
+bounds: 301, 188, 128, 189
+fx_anger
+bounds: 209, 711, 53, 55
+fx_bang
+bounds: 156, 770, 31, 79
+fx_dots
+bounds: 402, 775, 81, 29
+fx_note
+bounds: 156, 714, 48, 54
+fx_note2
+bounds: 452, 722, 36, 40
+fx_sweat
+bounds: 333, 781, 33, 52
+fx_zzz
+bounds: 402, 722, 48, 51
+fx_zzz2
+bounds: 259, 808, 35, 37
+headband
+bounds: 2, 536, 139, 119
+irides
+bounds: 497, 650, 12, 39
+legwear
+bounds: 292, 379, 108, 181
+p_boba
+bounds: 355, 706, 45, 73
+p_book
+bounds: 431, 188, 75, 94
+p_cup
+bounds: 206, 768, 51, 50
+p_pad
+bounds: 407, 650, 88, 70
+p_phone
+bounds: 110, 714, 44, 64
+p_phones
+bounds: 402, 379, 86, 187
+shoe_far
+bounds: 431, 284, 60, 59
+shoe_near
+bounds: 291, 706, 62, 55
+tail
+bounds: 301, 2, 184, 184
+topwear
+bounds: 2, 657, 106, 121

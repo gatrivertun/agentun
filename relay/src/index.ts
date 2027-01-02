@@ -108,6 +108,20 @@ export default {
   },
 };
 
+/** 手机能发给电脑的全部指令，其余一律拒绝 */
+const MOBILE_COMMANDS = new Set([
+  'patrol_request',
+  'antigravity_command',
+  'list_conversations',
+  'get_transcript',
+  'set_team',
+  'chat_list',
+  'chat_open',
+  'chat_send',
+  'chat_approve',
+  'chat_stop',
+]);
+
 export class MonitorHub {
   private state: DurableObjectState;
   private env: Env;
@@ -262,7 +276,7 @@ export class MonitorHub {
 
     if (msg.type === 'agent_event') {
       const seq = await this.publishEvent(msg);
-      const title = String(msg.title ?? '三姐妹工作室提醒');
+      const title = String(msg.title ?? 'AI 工作室提醒');
       const body = String(msg.body ?? '状态已更新');
       await this.sendFcmPush(title, body, seq).catch((err) => console.error('FCM push failed:', err));
       return;
@@ -272,6 +286,9 @@ export class MonitorHub {
       msg.type === 'command_result' ||
       msg.type === 'conversations_list' ||
       msg.type === 'transcript_result' ||
+      msg.type === 'chat_list_result' ||
+      msg.type === 'chat_update' ||
+      msg.type === 'chat_error' ||
       msg.type === 'error'
     ) {
       this.broadcastToMobiles(msg);
@@ -296,12 +313,7 @@ export class MonitorHub {
       return;
     }
 
-    if (
-      msg.type !== 'patrol_request' &&
-      msg.type !== 'antigravity_command' &&
-      msg.type !== 'list_conversations' &&
-      msg.type !== 'get_transcript'
-    ) {
+    if (!MOBILE_COMMANDS.has(String(msg.type))) {
       this.safeSend(sender, {
         type: 'error',
         requestId: msg.requestId ?? null,

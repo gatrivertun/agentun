@@ -1,0 +1,59 @@
+crouch.webp
+size: 512, 1024
+filter: Linear, Linear
+ahoge
+bounds: 105, 952, 102, 60
+arm_far
+bounds: 2, 776, 163, 74
+arm_near
+bounds: 2, 852, 118, 98
+back_hair
+bounds: 2, 2, 331, 357
+bottomwear
+bounds: 212, 361, 254, 152
+bottomwear_back
+bounds: 212, 515, 254, 152
+bow
+bounds: 335, 310, 66, 42
+ear_far
+bounds: 167, 776, 53, 43
+ear_near
+bounds: 2, 952, 101, 67
+eyeclosed-l
+bounds: 105, 1014, 23, 8
+eyeclosed-r
+bounds: 453, 338, 53, 14
+eyehappy-l
+bounds: 482, 87, 23, 13
+eyehappy-r
+bounds: 453, 318, 46, 18
+eyelash-l
+bounds: 468, 284, 31, 32
+eyelash-r
+bounds: 448, 151, 58, 40
+eyewhite-l
+bounds: 482, 2, 25, 42
+eyewhite-r
+bounds: 403, 310, 48, 45
+face
+bounds: 335, 2, 145, 147
+footwear
+bounds: 2, 608, 105, 58
+front_hair
+bounds: 2, 361, 208, 245
+headband
+bounds: 2, 669, 218, 105
+irides-l
+bounds: 482, 46, 19, 39
+irides-r
+bounds: 468, 240, 32, 42
+legwear
+bounds: 400, 669, 108, 113
+mouth
+bounds: 130, 1014, 16, 7
+neck
+bounds: 468, 193, 41, 45
+tail
+bounds: 335, 151, 111, 157
+topwear
+bounds: 222, 669, 176, 108
